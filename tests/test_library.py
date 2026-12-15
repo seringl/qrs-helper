@@ -224,6 +224,37 @@ def test_library_pages_visible_to_any_user(app, client, monkeypatch):
     assert b"cityweb" in detail.data                   # made directly in Bitly
 
 
+def test_detail_charts_cover_whole_life_and_load_zoom(app, client, monkeypatch):
+    """The daily chart gets every day from creation to today (zeros filled),
+    so the page can zoom from 90 days out to the lifetime."""
+    import json
+    import re
+
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    sync_library(app)
+    _login(app, client, "bob", role="user")
+
+    from app.models import BitlyLink
+    with app.app_context():
+        busy = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one()
+        busy_id, created = busy.id, busy.bitly_created_at.date()
+    html = client.get(f"/library/{busy_id}").get_data(as_text=True)
+    assert "vendor/chartjs-plugin-zoom.min.js" in html
+    assert "js/library-charts.js" in html
+    chart = json.loads(re.search(
+        r'<script type="application/json" id="library-chart-data">(.*?)</script>', html, re.S
+    ).group(1))
+    labels, values = chart["daily_labels"], chart["daily_values"]
+    assert labels[0] == created.isoformat()
+    assert labels[-1] == _now().date().isoformat()
+    assert len(labels) == len(values) == (_now().date() - created).days + 1
+    assert sum(values) == sum(c for _, c in fake.daily["pcola.co/busy"]) == 45
+    assert sum(chart["monthly_values"]) == 45
+    assert 0 in values                                  # gaps are filled with zeros
+
+
 def test_no_access_user_cannot_browse(app, client):
     _login(app, client, "pending", role="no_access")
     assert client.get("/library/").status_code == 403

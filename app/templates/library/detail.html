@@ -29,20 +29,36 @@
   {% endfor %}
 </div>
 
-<div class="row g-4 mb-4">
-  <div class="col-lg-7">
-    <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Clicks by month — lifetime</h2>
-      <canvas id="monthly"></canvas>
+<div class="row g-4 mb-2">
+  <div class="col-12">
+    <div class="card shadow-sm"><div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h6 text-muted mb-0">Clicks by day</h2>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Date range">
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="30">30 days</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="90">90 days</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="365">1 year</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="0">All</button>
+        </div>
+      </div>
+      <div style="position: relative; height: 300px;"><canvas id="daily" aria-label="Clicks by day" role="img"></canvas></div>
+      <div class="small text-muted mt-2" id="daily-summary" aria-live="polite"></div>
     </div></div>
   </div>
-  <div class="col-lg-5">
-    <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Clicks by day — last 90 days</h2>
-      <canvas id="recent"></canvas>
+  <div class="col-12">
+    <div class="card shadow-sm"><div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h6 text-muted mb-0">Clicks by month — lifetime</h2>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="monthly-reset" disabled>Reset zoom</button>
+      </div>
+      <div style="position: relative; height: 260px;"><canvas id="monthly" aria-label="Clicks by month" role="img"></canvas></div>
+      <div class="small text-muted mt-2" id="monthly-summary" aria-live="polite"></div>
     </div></div>
   </div>
 </div>
+<p class="small text-muted mb-4">Hover over a chart (or tap it) to see the exact count for that day or month.
+  Drag across a chart to zoom in, hold Shift and drag to move left or right,
+  or use Ctrl/&#8984; + scroll or pinch to zoom. Double-click a chart to zoom back out.</p>
 
 <div class="card shadow-sm"><div class="card-body">
   <h2 class="h6 text-muted">Details</h2>
@@ -67,19 +83,8 @@
 {% endblock %}
 
 {% block scripts %}
+<script type="application/json" id="library-chart-data">{{ chart | tojson }}</script>
 <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
-<script>
-  const C = {{ chart | tojson }};
-  const opts = { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } };
-  new Chart(document.getElementById('monthly'), {
-    type: 'bar',
-    data: { labels: C.monthly_labels, datasets: [{ label: 'Clicks', data: C.monthly_values, backgroundColor: '#1E395E' }] },
-    options: opts
-  });
-  new Chart(document.getElementById('recent'), {
-    type: 'line',
-    data: { labels: C.recent_labels, datasets: [{ label: 'Clicks', data: C.recent_values, borderColor: '#1E395E', tension: .25, pointRadius: 0, fill: false }] },
-    options: opts
-  });
-</script>
+<script src="{{ url_for('static', filename='vendor/chartjs-plugin-zoom.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/library-charts.js') }}"></script>
 {% endblock %}

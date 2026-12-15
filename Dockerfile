@@ -43,7 +43,9 @@ RUN mkdir -p /opt/vendor/fonts /opt/vendor/vendor \
     && curl -fsSL -o /opt/vendor/vendor/bootstrap.bundle.min.js \
         https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js \
     && curl -fsSL -o /opt/vendor/vendor/chart.umd.min.js \
-        https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js
+        https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js \
+    && curl -fsSL -o /opt/vendor/vendor/chartjs-plugin-zoom.min.js \
+        https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@3.0.2/dist/chartjs-plugin-zoom.min.js
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh

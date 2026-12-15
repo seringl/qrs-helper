@@ -175,13 +175,19 @@ def detail(link_id):
         key = d.day.strftime("%Y-%m")
         monthly[key] = monthly.get(key, 0) + d.clicks
 
-    # Last 90 days, one point per day
+    # Every day from the link's creation (or first click) to today, zeros
+    # included, so the daily chart can zoom from 90 days out to the lifetime.
     by_day = {d.day: d.clicks for d in days}
-    recent_labels, recent_values = [], []
-    for i in range(89, -1, -1):
-        day = today - timedelta(days=i)
-        recent_labels.append(day.isoformat())
-        recent_values.append(by_day.get(day, 0))
+    starts = [d for d in (link.bitly_created_at and link.bitly_created_at.date(),
+                          days[0].day if days else None) if d]
+    first_day = min(starts) if starts else today - timedelta(days=89)
+    first_day = min(first_day, today)
+    daily_labels, daily_values = [], []
+    day = first_day
+    while day <= today:
+        daily_labels.append(day.isoformat())
+        daily_values.append(by_day.get(day, 0))
+        day += timedelta(days=1)
 
     owner_qr = link.qr_code
     return render_template(
@@ -195,8 +201,8 @@ def detail(link_id):
         chart={
             "monthly_labels": list(monthly.keys()),
             "monthly_values": list(monthly.values()),
-            "recent_labels": recent_labels,
-            "recent_values": recent_values,
+            "daily_labels": daily_labels,
+            "daily_values": daily_values,
         },
         owner_qr=owner_qr,
         can_open_record=bool(

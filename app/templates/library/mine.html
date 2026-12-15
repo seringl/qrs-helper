@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import star, sync_note with context %}
+{% block title %}My links{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+  <div>
+    <h1 class="h3 mb-0">My links</h1>
+    <div>{{ sync_note(last_sync) }}</div>
+  </div>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('library.index') }}">Browse the Library</a>
+</div>
+
+<div class="card shadow-sm mb-4"><div class="card-body">
+  <h2 class="h5">Favorites</h2>
+  <p class="text-muted small">Add links from the <a href="{{ url_for('library.index') }}">Library</a> with the ☆ button. Remove them here when you no longer need them.</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Link</th><th class="text-end">Lifetime clicks</th><th>Last click</th><th></th></tr></thead>
+      <tbody>
+      {% for l in favorites %}
+        <tr class="{{ 'text-muted' if not l.is_active }}">
+          <td>
+            <a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ l.title or l.display_link }}</a>
+            {% if not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}
+            <div class="small">{{ l.display_link }}</div>
+          </td>
+          <td class="text-end">{{ "{:,}".format(l.total_clicks) if l.stats_refreshed_at else 'pending' }}</td>
+          <td>{{ l.last_clicked_at.strftime('%Y-%m-%d') if l.last_clicked_at else ('never' if l.stats_refreshed_at else '—') }}</td>
+          <td class="text-end">
+            <form method="post" action="{{ url_for('library.favorite', link_id=l.id) }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="remove">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button class="btn btn-sm btn-outline-danger">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="text-center text-muted py-3">No favorites yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div></div>
+
+<div class="card shadow-sm"><div class="card-body">
+  <h2 class="h5">Links I created</h2>
+  <p class="text-muted small">Short links you made in QRS Helper, with lifetime stats from the Library.</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th></th><th>Link</th><th>Created</th><th class="text-end">Lifetime clicks</th><th>Last click</th></tr></thead>
+      <tbody>
+      {% for qr, l in created %}
+        <tr>
+          <td>{% if l %}{{ star(l, favorite_ids, request.path) }}{% endif %}</td>
+          <td>
+            {% if l %}<a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ qr.title }}</a>
+            {% else %}<a href="{{ url_for('create.result', qr_id=qr.id) }}" class="fw-semibold">{{ qr.title }}</a>{% endif %}
+            {% if l and not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}
+            <div class="small">{{ qr.short_url }}</div>
+          </td>
+          <td class="text-nowrap">{{ qr.created_at.strftime('%Y-%m-%d') }}</td>
+          <td class="text-end">{% if l and l.stats_refreshed_at %}{{ "{:,}".format(l.total_clicks) }}{% else %}<span class="text-muted small">pending</span>{% endif %}</td>
+          <td>{{ l.last_clicked_at.strftime('%Y-%m-%d') if l and l.last_clicked_at else ('never' if l and l.stats_refreshed_at else '—') }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="text-center text-muted py-3">You haven't created any short links yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div></div>
+{% endblock %}

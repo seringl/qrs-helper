@@ -5,14 +5,12 @@ set -e
 echo "── QRS Helper ─────────────────────────────────────────────"
 
 # 1. Static assets: copy build-time downloads into app/static. Needed
-#    because dev mode bind-mounts ./app over the image's copy.
+#    because dev mode bind-mounts ./app over the image's copy. Always
+#    overwrite, so a rebuilt image's newer Bootstrap/Chart.js replaces the
+#    copies left in the host's ./app/static by an older image.
 mkdir -p app/static/fonts app/static/vendor
-for f in /opt/vendor/fonts/*; do
-  [ -f "app/static/fonts/$(basename "$f")" ] || cp "$f" app/static/fonts/
-done
-for f in /opt/vendor/vendor/*; do
-  [ -f "app/static/vendor/$(basename "$f")" ] || cp "$f" app/static/vendor/
-done
+cp -f /opt/vendor/fonts/* app/static/fonts/
+cp -f /opt/vendor/vendor/* app/static/vendor/
 
 # 2. Self-signed TLS certificate for nginx on first run (§13.2/§16.2).
 #    Production replaces these files with a real certificate.

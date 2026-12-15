@@ -1,0 +1,410 @@
+"""Link Library: Bitly import, lifetime stats, favorites, My links, stale links.
+
+All Bitly calls are faked; no network access.
+"""
+import os
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+os.environ.setdefault("SECRET_KEY", "test-secret")
+os.environ.setdefault("FLASK_ENV", "development")
+os.environ["ENABLE_SCHEDULER"] = "0"
+os.environ["BITLY_REQUEST_INTERVAL_SEC"] = "0"
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _bitly_ts(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%S+0000")
+
+
+@pytest.fixture()
+def app(monkeypatch):
+    os.environ["DATABASE_URL"] = "sqlite:///" + tempfile.mktemp(suffix=".db")
+    from app import create_app, db
+    from app.admin import routes as admin_routes
+    from app.services import setup_service
+
+    monkeypatch.setattr(setup_service, "_dinopass_password", lambda: "x")
+    monkeypatch.setattr(admin_routes, "_dinopass_password", lambda: "x")
+
+    application = create_app()
+    application.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    application.instance_path = tempfile.mkdtemp()
+    with application.app_context():
+        db.create_all()
+    yield application
+
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()
+
+
+def _login(app, client, username="alice", role="user"):
+    from app import bcrypt, db
+    from app.models import User
+
+    with app.app_context():
+        user = User(username=username, display_name=username.title(), auth_type="local",
+                    role=role,
+                    password_hash=bcrypt.generate_password_hash("password123").decode())
+        db.session.add(user)
+        db.session.commit()
+        uid = user.id
+    client.post("/auth/login", data={"username": username, "password": "password123",
+                                     "auth_method": "local"})
+    return uid
+
+
+class FakeBitly:
+    """Stands in for the read-only Bitly helpers used by library_sync."""
+
+    def __init__(self):
+        now = _now()
+        self.groups = [{"guid": "G1", "name": "City", "is_active": True},
+                       {"guid": "G2", "name": "Parks", "is_active": True}]
+        self.links = {
+            "G1": [
+                {"id": "pcola.co/busy", "link": "https://pcola.co/busy",
+                 "long_url": "https://example.org/busy", "title": "Busy page",
+                 "created_at": _bitly_ts(now - timedelta(days=400)),
+                 "created_by": "cityweb", "archived": False, "tags": ["events"],
+                 "custom_bitlinks": ["https://pcola.co/events"]},
+                {"id": "pcola.co/quiet", "link": "https://pcola.co/quiet",
+                 "long_url": "https://example.org/quiet", "title": "Quiet page",
+                 "created_at": _bitly_ts(now - timedelta(days=300)),
+                 "created_by": "cityweb", "archived": False, "tags": [],
+                 "custom_bitlinks": []},
+            ],
+            "G2": [
+                {"id": "bit.ly/parks", "link": "https://bit.ly/parks",
+                 "long_url": "https://example.org/parks", "title": "Parks",
+                 "created_at": _bitly_ts(now - timedelta(days=10)),
+                 "created_by": "parksdept", "archived": False, "tags": [],
+                 "custom_bitlinks": []},
+            ],
+        }
+        today = now.date()
+        self.daily = {
+            "pcola.co/busy": [(today - timedelta(days=2), 5),
+                              (today - timedelta(days=200), 40)],
+            "pcola.co/quiet": [(today - timedelta(days=250), 3)],
+            "bit.ly/parks": [],
+        }
+        # Lifetime totals can exceed the daily history Bitly returns.
+        self.totals = {"pcola.co/busy": 120, "pcola.co/quiet": 3, "bit.ly/parks": 0}
+        self.calls = {"summary": 0, "daily": 0}
+        self.rate_limit_after = None
+
+    def install(self, monkeypatch):
+        from app.services import bitly
+
+        monkeypatch.setattr(bitly, "list_groups", lambda: self.groups)
+        monkeypatch.setattr(bitly, "iter_group_bitlinks",
+                            lambda guid, page_size=100: iter(list(self.links.get(guid, []))))
+
+        def summary(bid):
+            self.calls["summary"] += 1
+            if self.rate_limit_after is not None and self.calls["summary"] > self.rate_limit_after:
+                raise bitly.BitlyRateLimited("429")
+            return self.totals[bid]
+
+        def daily(bid):
+            self.calls["daily"] += 1
+            return list(self.daily[bid])
+
+        monkeypatch.setattr(bitly, "get_clicks_summary", summary)
+        monkeypatch.setattr(bitly, "get_daily_clicks", daily)
+        return self
+
+
+def test_sync_imports_all_groups_with_lifetime_stats(app, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    summary = sync_library(app)
+    assert summary["imported"] == 3 and summary["new"] == 3
+    assert summary["refreshed"] == 3
+    with app.app_context():
+        busy = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one()
+        assert busy.total_clicks == 120               # summary total, not history sum
+        assert busy.display_link == "https://pcola.co/events"
+        assert busy.last_clicked_at.date() == _now().date() - timedelta(days=2)
+        assert busy.tags == ["events"]
+        parks = BitlyLink.query.filter_by(bitly_id="bit.ly/parks").one()
+        assert parks.total_clicks == 0 and parks.last_clicked_at is None
+    assert fake.calls == {"summary": 3, "daily": 3}
+
+
+def test_unchanged_links_cost_one_call(app, monkeypatch):
+    from app.models import BitlyLink
+    from app import db
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    sync_library(app)
+    fake.calls = {"summary": 0, "daily": 0}
+    fake.totals["pcola.co/quiet"] = 4               # one new click
+    fake.daily["pcola.co/quiet"].append((_now().date(), 1))
+    sync_library(app)
+    assert fake.calls["summary"] == 3
+    assert fake.calls["daily"] == 1                  # only the changed link
+    with app.app_context():
+        quiet = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one()
+        assert quiet.total_clicks == 4
+        assert quiet.last_clicked_at.date() == _now().date()
+
+
+def test_archived_or_missing_links_become_inactive_and_return(app, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    sync_library(app)
+    removed = fake.links["G2"].pop()
+    summary = sync_library(app)
+    assert summary["deactivated"] == 1
+    with app.app_context():
+        assert BitlyLink.query.filter_by(bitly_id="bit.ly/parks").one().is_active is False
+    fake.links["G2"].append(removed)
+    sync_library(app)
+    with app.app_context():
+        assert BitlyLink.query.filter_by(bitly_id="bit.ly/parks").one().is_active is True
+
+
+def test_rate_limit_stops_run_and_resumes(app, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    fake.rate_limit_after = 1
+    summary = sync_library(app)
+    assert summary["rate_limited"] is True and summary["refreshed"] == 1
+    fake.rate_limit_after = None
+    sync_library(app)
+    with app.app_context():
+        assert BitlyLink.query.filter(BitlyLink.stats_refreshed_at.is_(None)).count() == 0
+
+
+def test_group_filter_env(app, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    monkeypatch.setenv("BITLY_LIBRARY_GROUP_GUIDS", "G2")
+    sync_library(app)
+    with app.app_context():
+        assert [l.bitly_id for l in BitlyLink.query.all()] == ["bit.ly/parks"]
+
+
+def test_library_pages_visible_to_any_user(app, client, monkeypatch):
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    sync_library(app)
+    _login(app, client, "bob", role="user")
+    resp = client.get("/library/")
+    assert resp.status_code == 200
+    assert b"Busy page" in resp.data and b"Parks" in resp.data
+    assert client.get("/library/?q=parks").data.count(b"Quiet page") == 0
+    assert client.get("/library/?domain=bit.ly&sort=newest").status_code == 200
+
+    from app.models import BitlyLink
+    with app.app_context():
+        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+    detail = client.get(f"/library/{busy_id}")
+    assert detail.status_code == 200
+    assert b"120" in detail.data                       # lifetime total
+    assert b"cityweb" in detail.data                   # made directly in Bitly
+
+
+def test_no_access_user_cannot_browse(app, client):
+    _login(app, client, "pending", role="no_access")
+    assert client.get("/library/").status_code == 403
+
+
+def test_favorites_add_remove_and_my_links(app, client, monkeypatch):
+    from app import db
+    from app.models import BitlyLink, Favorite, QRCode
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    uid = _login(app, client, "carol", role="user")
+    with app.app_context():
+        db.session.add(QRCode(user_id=uid, generation_mode="shortlink_only",
+                              title="Carol's quiet link", long_url="https://example.org/quiet",
+                              short_url="https://pcola.co/quiet", bitly_id="pcola.co/quiet"))
+        db.session.commit()
+    sync_library(app)
+    with app.app_context():
+        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+
+    resp = client.post(f"/library/{busy_id}/favorite", data={"action": "add", "next": "/library/"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/library/")
+    client.post(f"/library/{busy_id}/favorite", data={"action": "add"})   # idempotent
+    with app.app_context():
+        assert Favorite.query.filter_by(user_id=uid).count() == 1
+
+    mine = client.get("/library/mine")
+    assert b"Busy page" in mine.data                      # favorite
+    assert b"Carol&#39;s quiet link" in mine.data         # created in the app
+    assert b"(QRS Helper)" in client.get("/library/").data
+
+    assert b"Busy page" in client.get("/library/?favorites=1").data
+    assert b"Quiet page" not in client.get("/library/?favorites=1").data
+
+    client.post(f"/library/{busy_id}/favorite", data={"action": "remove"})
+    with app.app_context():
+        assert Favorite.query.filter_by(user_id=uid).count() == 0
+
+
+def test_favorite_redirect_rejects_other_sites(app, client, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    sync_library(app)
+    _login(app, client, "dave")
+    with app.app_context():
+        lid = BitlyLink.query.first().id
+    for bad in ("https://evil.example/", "//evil.example/", "/\\evil.example"):
+        resp = client.post(f"/library/{lid}/favorite", data={"next": bad})
+        assert "evil" not in resp.headers["Location"]
+
+
+def test_stale_links_default_thresholds(app, client, monkeypatch):
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    sync_library(app)
+    _login(app, client, "erin")
+    page = client.get("/library/stale")
+    assert page.status_code == 200
+    # quiet: 300 days old, last click 250 days ago → stale
+    # busy: clicked 2 days ago → not stale; parks: only 10 days old → not stale
+    assert b"Quiet page" in page.data
+    assert b"Busy page" not in page.data
+    assert b"Parks" not in page.data
+    csv_body = client.get("/library/stale.csv").data.decode()
+    assert "https://pcola.co/quiet" in csv_body and "pcola.co/busy" not in csv_body
+
+
+def test_stale_thresholds_are_configurable(app, client, monkeypatch):
+    from app.models import set_setting
+    from app.services.library_sync import sync_library
+
+    FakeBitly().install(monkeypatch)
+    sync_library(app)
+    with app.app_context():
+        set_setting("stale_link_min_age_days", "5")
+        set_setting("stale_link_no_click_days", "1")
+    _login(app, client, "frank")
+    page = client.get("/library/stale").data
+    assert b"Busy page" in page and b"Parks" in page and b"Quiet page" in page
+
+
+def test_admin_manual_sync_and_settings(app, client, monkeypatch):
+    FakeBitly().install(monkeypatch)
+    _login(app, client, "gina", role="admin")
+    resp = client.post("/admin/troubleshoot/library-sync", follow_redirects=True)
+    assert resp.status_code == 200 and b"Library sync complete" in resp.data
+    settings = client.get("/admin/settings").data
+    assert b"stale_link_no_click_days" in settings and b"Run Library sync now" in settings
+
+
+def test_bitly_pagination_follows_search_after(monkeypatch):
+    from app.services import bitly
+
+    monkeypatch.setenv("BITLY_API_TOKEN", "tok")
+    pages = [
+        {"links": [{"id": "a"}], "pagination": {"search_after": "s1"}},
+        {"links": [{"id": "b"}], "pagination": {"next": "https://evil.example/x?page=3&size=100&archived=off"}},
+        {"links": [{"id": "c"}], "pagination": {}},
+    ]
+    seen = []
+
+    class R:
+        status_code = 200
+        def __init__(self, body):
+            self.body = body
+        def json(self):
+            return self.body
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        seen.append((url, dict(params or {})))
+        return R(pages[len(seen) - 1])
+
+    monkeypatch.setattr(bitly.requests, "get", fake_get)
+    ids = [l["id"] for l in bitly.iter_group_bitlinks("G1")]
+    assert ids == ["a", "b", "c"]
+    assert all(u.startswith("https://api-ssl.bitly.com/v4/groups/G1/bitlinks") for u, _ in seen)
+    assert seen[1][1]["search_after"] == "s1"
+    assert seen[2][1]["page"] == "3"
+
+
+def test_bitly_429_raises_rate_limited(monkeypatch):
+    from app.services import bitly
+
+    monkeypatch.setenv("BITLY_API_TOKEN", "tok")
+
+    class R:
+        status_code = 429
+        text = "slow down"
+
+    monkeypatch.setattr(bitly.requests, "get", lambda *a, **k: R())
+    with pytest.raises(bitly.BitlyRateLimited):
+        bitly.get_clicks_summary("bit.ly/x")
+
+
+def test_init_app_adds_library_tables_to_existing_db(tmp_path, monkeypatch):
+    """An older database (no Library tables) upgrades in place, data kept."""
+    import sqlite3
+
+    db_path = tmp_path / "old.db"
+    con = sqlite3.connect(db_path)
+    con.execute("CREATE TABLE app_settings (key VARCHAR(120) PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO app_settings VALUES ('site_title', 'Kept')")
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    from app import create_app
+    from app.services import setup_service
+    monkeypatch.setattr(setup_service, "_dinopass_password", lambda: "x")
+    application = create_app()
+    application.instance_path = str(tmp_path)
+    setup_service.initialize(application)
+
+    con = sqlite3.connect(db_path)
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"bitly_links", "bitly_link_daily", "favorites"} <= tables
+    assert con.execute("SELECT value FROM app_settings WHERE key='site_title'").fetchone()[0] == "Kept"
+    con.close()
+
+
+def test_scheduler_lock_is_exclusive(tmp_path):
+    """Only one process (Gunicorn worker) may hold the scheduler lock."""
+    import subprocess
+    import sys
+
+    from app import _acquire_scheduler_lock
+
+    class FakeApp:
+        instance_path = str(tmp_path)
+        extensions = {}
+
+    assert _acquire_scheduler_lock(FakeApp) is True
+    code = (
+        "import fcntl,sys; f=open(sys.argv[1],'w');\n"
+        "try:\n fcntl.flock(f, fcntl.LOCK_EX|fcntl.LOCK_NB); print('got')\n"
+        "except OSError:\n print('busy')"
+    )
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "scheduler.lock")],
+                         capture_output=True, text=True).stdout.strip()
+    assert out == "busy"

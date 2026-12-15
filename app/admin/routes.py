@@ -470,6 +470,33 @@ def trigger_cleanup():
     return redirect(url_for("admin.settings"))
 
 
+@bp.route("/troubleshoot/library-sync", methods=["POST"])
+@login_required
+@role_required("admin")
+def trigger_library_sync():
+    """Start a Library sync now (normally every library_sync_interval_min).
+
+    A full sync can take minutes (one Bitly call per link, spaced for rate
+    limits), so it runs in a background thread and the page returns at once.
+    """
+    import threading
+
+    from ..services.library_sync import sync_library
+
+    app = current_app._get_current_object()
+    if app.testing:
+        summary = sync_library(app)
+        flash(f"Library sync complete: {summary}", "success")
+    else:
+        threading.Thread(target=sync_library, args=(app,), daemon=True).start()
+        flash(
+            "Library sync started in the background. Refresh the Library in a few "
+            "minutes; progress is in the application log.",
+            "success",
+        )
+    return redirect(url_for("admin.settings"))
+
+
 # ── All history ──────────────────────────────────────────────────────────
 @bp.route("/history")
 @login_required

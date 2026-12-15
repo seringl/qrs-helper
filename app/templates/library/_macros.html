@@ -1,0 +1,36 @@
+{# Favorite toggle: a small POST form so it works without JavaScript. #}
+{% macro star(link, favorite_ids, next_url, label=False) -%}
+  {% set fav = link.id in favorite_ids %}
+  <form method="post" action="{{ url_for('library.favorite', link_id=link.id) }}" class="d-inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="{{ 'remove' if fav else 'add' }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <button class="btn btn-sm {{ 'btn-warning' if fav else 'btn-outline-secondary' }} fav-btn"
+            title="{{ 'Remove from favorites' if fav else 'Add to favorites' }}"
+            aria-label="{{ 'Remove from favorites' if fav else 'Add to favorites' }}">
+      {{ '★' if fav else '☆' }}{% if label %} {{ 'Favorite' if fav else 'Add to favorites' }}{% endif %}
+    </button>
+  </form>
+{%- endmacro %}
+
+{% macro sync_note(last_sync) -%}
+  <span class="text-muted small">
+    {% if last_sync %}Library last synced with Bitly {{ last_sync.strftime('%Y-%m-%d %H:%M') }} UTC.
+    {% else %}The Library hasn't synced with Bitly yet. The first sync runs a few minutes after start-up.{% endif %}
+  </span>
+{%- endmacro %}
+
+{% macro pager(page, endpoint) -%}
+  {% if page.pages > 1 %}
+  <nav class="mt-3"><ul class="pagination pagination-sm justify-content-center mb-0">
+    {% set args = request.args.to_dict() %}
+    <li class="page-item {{ 'disabled' if not page.has_prev }}">
+      {% set _ = args.update({'page': page.prev_num or 1}) %}
+      <a class="page-link" href="{{ url_for(endpoint, **args) }}">Previous</a></li>
+    <li class="page-item disabled"><span class="page-link">Page {{ page.page }} of {{ page.pages }}</span></li>
+    <li class="page-item {{ 'disabled' if not page.has_next }}">
+      {% set _ = args.update({'page': page.next_num or page.pages}) %}
+      <a class="page-link" href="{{ url_for(endpoint, **args) }}">Next</a></li>
+  </ul></nav>
+  {% endif %}
+{%- endmacro %}

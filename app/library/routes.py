@@ -1,0 +1,333 @@
+"""Library blueprint: every Bitly link on the account, browsable by any user.
+
+/library/          browse + search the Library (lifetime stats)
+/library/<id>      one link's lifetime stats
+/library/<id>/favorite   add or remove a favorite (POST)
+/library/mine      "My links": links I created in QRS Helper + my favorites
+/library/stale     links with no recent clicks (thresholds in App Settings)
+/library/stale.csv the stale list as CSV
+
+Everything here is read-only toward Bitly: no page creates, edits or
+archives a Bitly link. Available to every role from "user" up.
+"""
+import csv
+import io
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+
+from flask import (
+    Blueprint, Response, abort, flash, redirect, render_template, request,
+    url_for,
+)
+from flask_login import current_user, login_required
+from sqlalchemy import func, or_
+
+from .. import db
+from ..models import (
+    BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting_int,
+)
+from ..utils import role_required
+
+bp = Blueprint("library", __name__)
+
+PAGE_SIZE = 50
+
+SORTS = {
+    "clicks": (BitlyLink.total_clicks.desc(), BitlyLink.id.desc()),
+    "newest": (BitlyLink.bitly_created_at.desc(), BitlyLink.id.desc()),
+    "oldest": (BitlyLink.bitly_created_at.asc(), BitlyLink.id.asc()),
+    "last_click": (BitlyLink.last_clicked_at.desc(), BitlyLink.id.desc()),
+    "title": (func.lower(func.coalesce(BitlyLink.title, BitlyLink.link)).asc(),),
+}
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _favorite_ids():
+    return {
+        row.bitly_link_id
+        for row in Favorite.query.filter_by(user_id=current_user.id).all()
+    }
+
+
+def _safe_next(default):
+    """Only follow same-site relative paths (no open redirects)."""
+    target = request.form.get("next") or request.args.get("next") or ""
+    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return default
+
+
+def _last_sync():
+    return db.session.query(func.max(BitlyLink.last_seen_at)).scalar()
+
+
+@bp.route("/")
+@login_required
+@role_required("user")
+def index():
+    q = (request.args.get("q") or "").strip()
+    sort = request.args.get("sort", "clicks")
+    if sort not in SORTS:
+        sort = "clicks"
+    domain = (request.args.get("domain") or "").strip()
+    show_inactive = request.args.get("inactive") == "1"
+    only_favorites = request.args.get("favorites") == "1"
+
+    query = BitlyLink.query
+    if not show_inactive:
+        query = query.filter(BitlyLink.is_active.is_(True))
+    if q:
+        like = f"%{q}%"
+        query = query.filter(
+            or_(
+                BitlyLink.title.ilike(like),
+                BitlyLink.long_url.ilike(like),
+                BitlyLink.link.ilike(like),
+                BitlyLink.bitly_id.ilike(like),
+                BitlyLink.custom_links_json.ilike(like),
+                BitlyLink.tags_json.ilike(like),
+                BitlyLink.created_by.ilike(like),
+            )
+        )
+    if domain:
+        query = query.filter(BitlyLink.bitly_id.like(f"{domain}/%"))
+    if only_favorites:
+        query = query.join(Favorite, Favorite.bitly_link_id == BitlyLink.id).filter(
+            Favorite.user_id == current_user.id
+        )
+    query = query.order_by(*SORTS[sort])
+
+    page = query.paginate(per_page=PAGE_SIZE, error_out=False)
+
+    domains = _domains()
+
+    totals = db.session.query(
+        func.count(BitlyLink.id), func.coalesce(func.sum(BitlyLink.total_clicks), 0)
+    ).filter(BitlyLink.is_active.is_(True)).one()
+
+    return render_template(
+        "library/index.html",
+        page=page,
+        q=q,
+        sort=sort,
+        domain=domain,
+        domains=sorted(domains),
+        show_inactive=show_inactive,
+        only_favorites=only_favorites,
+        favorite_ids=_favorite_ids(),
+        total_links=totals[0],
+        total_clicks=totals[1],
+        last_sync=_last_sync(),
+        app_owners=_app_owners([l.bitly_id for l in page.items]),
+    )
+
+
+def _domains():
+    return {bid.split("/", 1)[0] for (bid,) in db.session.query(BitlyLink.bitly_id).all()}
+
+
+def _app_owners(bitly_ids):
+    """{bitly_id: User} for links that were created in QRS Helper."""
+    if not bitly_ids:
+        return {}
+    rows = (
+        db.session.query(QRCode.bitly_id, User)
+        .join(User, QRCode.user_id == User.id)
+        .filter(QRCode.bitly_id.in_(bitly_ids))
+        .all()
+    )
+    return {bid: user for bid, user in rows}
+
+
+@bp.route("/<int:link_id>")
+@login_required
+@role_required("user")
+def detail(link_id):
+    link = db.session.get(BitlyLink, link_id) or abort(404)
+    days = (
+        BitlyLinkDaily.query.filter_by(bitly_link_id=link.id)
+        .order_by(BitlyLinkDaily.day.asc())
+        .all()
+    )
+    today = _now().date()
+
+    def clicks_since(n):
+        cutoff = today - timedelta(days=n)
+        return sum(d.clicks for d in days if d.day > cutoff)
+
+    # Lifetime by month (from the first click or creation to this month)
+    monthly = OrderedDict()
+    start = None
+    if link.bitly_created_at:
+        start = link.bitly_created_at.date().replace(day=1)
+    if days and (start is None or days[0].day < start):
+        start = days[0].day.replace(day=1)
+    if start:
+        cur = start
+        end = today.replace(day=1)
+        while cur <= end:
+            monthly[cur.strftime("%Y-%m")] = 0
+            cur = (cur.replace(day=28) + timedelta(days=4)).replace(day=1)
+    for d in days:
+        key = d.day.strftime("%Y-%m")
+        monthly[key] = monthly.get(key, 0) + d.clicks
+
+    # Last 90 days, one point per day
+    by_day = {d.day: d.clicks for d in days}
+    recent_labels, recent_values = [], []
+    for i in range(89, -1, -1):
+        day = today - timedelta(days=i)
+        recent_labels.append(day.isoformat())
+        recent_values.append(by_day.get(day, 0))
+
+    owner_qr = link.qr_code
+    return render_template(
+        "library/detail.html",
+        link=link,
+        is_favorite=Favorite.query.filter_by(
+            user_id=current_user.id, bitly_link_id=link.id
+        ).first() is not None,
+        clicks_30=clicks_since(30),
+        clicks_90=clicks_since(90),
+        chart={
+            "monthly_labels": list(monthly.keys()),
+            "monthly_values": list(monthly.values()),
+            "recent_labels": recent_labels,
+            "recent_values": recent_values,
+        },
+        owner_qr=owner_qr,
+        can_open_record=bool(
+            owner_qr and (owner_qr.user_id == current_user.id
+                          or current_user.role_at_least("reporter"))
+        ),
+        favorite_count=Favorite.query.filter_by(bitly_link_id=link.id).count(),
+    )
+
+
+@bp.route("/<int:link_id>/favorite", methods=["POST"])
+@login_required
+@role_required("user")
+def favorite(link_id):
+    link = db.session.get(BitlyLink, link_id) or abort(404)
+    action = request.form.get("action", "add")
+    existing = Favorite.query.filter_by(
+        user_id=current_user.id, bitly_link_id=link.id
+    ).first()
+    if action == "remove":
+        if existing is not None:
+            db.session.delete(existing)
+            db.session.commit()
+        flash("Removed from your favorites.", "info")
+    else:
+        if existing is None:
+            db.session.add(Favorite(user_id=current_user.id, bitly_link_id=link.id))
+            db.session.commit()
+        flash("Added to your favorites.", "success")
+    return redirect(_safe_next(url_for("library.detail", link_id=link.id)))
+
+
+@bp.route("/mine")
+@login_required
+@role_required("user")
+def mine():
+    created = (
+        db.session.query(QRCode, BitlyLink)
+        .outerjoin(BitlyLink, BitlyLink.bitly_id == QRCode.bitly_id)
+        .filter(QRCode.user_id == current_user.id, QRCode.bitly_id.isnot(None))
+        .order_by(QRCode.created_at.desc())
+        .all()
+    )
+    favorites = (
+        db.session.query(BitlyLink)
+        .join(Favorite, Favorite.bitly_link_id == BitlyLink.id)
+        .filter(Favorite.user_id == current_user.id)
+        .order_by(Favorite.created_at.desc())
+        .all()
+    )
+    return render_template(
+        "library/mine.html",
+        created=created,
+        favorites=favorites,
+        favorite_ids=_favorite_ids(),
+        last_sync=_last_sync(),
+    )
+
+
+def _stale_query():
+    min_age = get_setting_int("stale_link_min_age_days")
+    no_click = get_setting_int("stale_link_no_click_days")
+    now = _now()
+    query = BitlyLink.query.filter(
+        BitlyLink.is_active.is_(True),
+        BitlyLink.stats_refreshed_at.isnot(None),
+        BitlyLink.bitly_created_at <= now - timedelta(days=min_age),
+        or_(
+            BitlyLink.last_clicked_at.is_(None),
+            BitlyLink.last_clicked_at < now - timedelta(days=no_click),
+        ),
+    )
+    return query, min_age, no_click
+
+
+STALE_SORTS = {
+    # Never-clicked links first, then the longest-quiet links
+    "last_click": (BitlyLink.last_clicked_at.is_(None).desc(),
+                   BitlyLink.last_clicked_at.asc(), BitlyLink.bitly_created_at.asc()),
+    "oldest": (BitlyLink.bitly_created_at.asc(),),
+    "clicks": (BitlyLink.total_clicks.asc(), BitlyLink.bitly_created_at.asc()),
+}
+
+
+@bp.route("/stale")
+@login_required
+@role_required("user")
+def stale():
+    sort = request.args.get("sort", "last_click")
+    if sort not in STALE_SORTS:
+        sort = "last_click"
+    query, min_age, no_click = _stale_query()
+    page = query.order_by(*STALE_SORTS[sort]).paginate(per_page=PAGE_SIZE,
+                       error_out=False)
+    unchecked = BitlyLink.query.filter(
+        BitlyLink.is_active.is_(True), BitlyLink.stats_refreshed_at.is_(None)
+    ).count()
+    return render_template(
+        "library/stale.html",
+        page=page,
+        sort=sort,
+        min_age=min_age,
+        no_click=no_click,
+        unchecked=unchecked,
+        favorite_ids=_favorite_ids(),
+        app_owners=_app_owners([l.bitly_id for l in page.items]),
+        now=_now(),
+    )
+
+
+@bp.route("/stale.csv")
+@login_required
+@role_required("user")
+def stale_csv():
+    query, _min_age, _no_click = _stale_query()
+    rows = query.order_by(*STALE_SORTS["last_click"]).all()
+    owners = _app_owners([l.bitly_id for l in rows])
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Short link", "Title", "Long URL", "Created", "Created by (Bitly)",
+                     "Created in QRS Helper by", "Lifetime clicks", "Last click"])
+    for l in rows:
+        owner = owners.get(l.bitly_id)
+        writer.writerow([
+            l.display_link, l.title or "", l.long_url or "",
+            l.bitly_created_at.date().isoformat() if l.bitly_created_at else "",
+            l.created_by or "", owner.username if owner else "",
+            l.total_clicks,
+            l.last_clicked_at.date().isoformat() if l.last_clicked_at else "never",
+        ])
+    return Response(
+        buf.getvalue(), mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=stale_links.csv"},
+    )

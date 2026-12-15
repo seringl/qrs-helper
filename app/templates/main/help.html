@@ -72,6 +72,22 @@
 
   {# ── CLICK STATISTICS (REVIEW) ────────────────────────────────────────── #}
   <div class="tab-pane fade" id="tab-stats" role="tabpanel">
+    <div class="card shadow-sm mb-4" id="library"><div class="card-body">
+      <h2 class="h5">The Link Library</h2>
+      <p><strong>Library &rarr; Browse the Library</strong> lists every active Bitly short link on
+      the organization's account, including links made directly in Bitly, not just ones made
+      here. Anyone with access can search it and open a link to see its lifetime clicks, a
+      month-by-month chart and the last 90 days.</p>
+      <p><strong>Favorites:</strong> press ☆ next to any link to add it to your favorites, and
+      press it again (or <em>Remove</em> on My links) to take it off.</p>
+      <p><strong>My links &amp; favorites</strong> shows your favorites and every short link you
+      created in QRS Helper.</p>
+      <p class="mb-0"><strong>Stale links</strong> lists links that are old enough and haven't
+      been clicked in a while (90 days and 90 days unless an admin changed them), so they can
+      be reviewed. The Library syncs with Bitly on a schedule, so a brand-new link can take a
+      little while to appear.</p>
+    </div></div>
+
     <div class="card shadow-sm mb-4"><div class="card-body">
       <h2 class="h5">Where to find your numbers</h2>
       <p>Everything click-related lives under the <strong>Review</strong> menu.
@@ -218,8 +234,13 @@
 
     <div class="card shadow-sm" id="background-jobs"><div class="card-body">
       <h2 class="h5">Background jobs &amp; Troubleshooting</h2>
-      <p>Two jobs run on their own in the background. The Troubleshooting card on the
-      App Settings page lets an admin run either one immediately:</p>
+      <p>Three jobs run on their own in the background. The Troubleshooting card on the
+      App Settings page lets an admin run any of them immediately:</p>
+      <p><strong>Run Library sync now</strong> — imports every Bitly link the API token can see
+      (all groups) into the Link Library and refreshes lifetime click totals for the next batch
+      of links (Library stats batch size), least recently checked first. It normally runs on the
+      Library sync interval. It runs in the background because a large account takes a few
+      minutes; it stops early if Bitly says the rate limit is reached and continues next run.</p>
       <p><strong>Run analytics harvest now</strong> — contacts Bitly and pulls the latest
       click counts for every tracked short link, storing them locally so the Stats and
       History pages are up to date. This normally runs automatically every hour (see the

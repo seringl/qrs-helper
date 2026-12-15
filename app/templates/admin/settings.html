@@ -30,7 +30,7 @@
 
     <div class="card shadow-sm"><div class="card-body">
       <h2 class="h5">Troubleshooting</h2>
-      <p class="text-muted small">Manual triggers for the two background jobs. They
+      <p class="text-muted small">Manual triggers for the background jobs. They
       run on their own schedule automatically — these buttons just run them on
       demand. <a href="{{ url_for('main.help_page') }}#background-jobs">Full details in Help &rarr; Admin &amp; Setup</a>.</p>
 
@@ -43,6 +43,18 @@
           Pulls the latest click counts for your short links from Bitly and stores
           them locally so the Stats pages are current. Normally runs every hour;
           use this after creating a link if you don't want to wait for the next run.
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <form method="post" action="{{ url_for('admin.trigger_library_sync') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-outline-primary">Run Library sync now</button>
+        </form>
+        <div class="form-text">
+          Imports every Bitly link the API token can see into the Link Library and
+          refreshes lifetime stats for the next batch of links. Normally runs on the
+          Library sync interval; runs in the background, so the page returns right away.
         </div>
       </div>
 

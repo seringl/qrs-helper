@@ -84,6 +84,7 @@ def create_app():
     from .admin.routes import bp as admin_bp
     from .preferences.routes import bp as preferences_bp
     from .main.routes import bp as main_bp
+    from .library.routes import bp as library_bp
 
     app.register_blueprint(main_bp)  # /, /help, /branding/logo
     app.register_blueprint(auth_bp, url_prefix="/auth")
@@ -92,6 +93,7 @@ def create_app():
     app.register_blueprint(stats_bp, url_prefix="/stats")
     app.register_blueprint(admin_bp, url_prefix="/admin")
     app.register_blueprint(preferences_bp, url_prefix="/preferences")
+    app.register_blueprint(library_bp, url_prefix="/library")
 
     @app.route("/healthz")
     def healthz():
@@ -187,16 +189,27 @@ def _maybe_start_scheduler(app):
     if any(a in sys.argv for a in ("init-app", "db", "shell")):
         return
 
+    # Gunicorn runs several worker processes and each one calls create_app().
+    # Only the worker that wins this lock runs the scheduler; otherwise every
+    # job would run once per worker (4x the Bitly calls, racing inserts).
+    if not _acquire_scheduler_lock(app):
+        return
+
+    from datetime import datetime, timedelta
+
     from apscheduler.schedulers.background import BackgroundScheduler
 
     from .models import get_setting_int
     from .services.analytics_harvester import cleanup_retention, harvest_all
+    from .services.library_sync import sync_library
 
     with app.app_context():
         try:
             interval = get_setting_int("analytics_harvest_interval_min") or 60
+            library_interval = get_setting_int("library_sync_interval_min") or 120
         except Exception:
-            interval = 60  # tables may not exist yet on very first boot
+            # tables may not exist yet on very first boot
+            interval, library_interval = 60, 120
 
     scheduler = BackgroundScheduler(timezone="UTC")
     scheduler.add_job(
@@ -207,5 +220,29 @@ def _maybe_start_scheduler(app):
         cleanup_retention, "interval", hours=24, args=[app], id="cleanup",
         max_instances=1, coalesce=True,
     )
+    # First Library sync a few minutes after start-up, then on its interval.
+    scheduler.add_job(
+        sync_library, "interval", minutes=library_interval, args=[app],
+        id="library_sync", max_instances=1, coalesce=True,
+        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3),
+    )
     scheduler.start()
     app.extensions["scheduler"] = scheduler
+
+
+def _acquire_scheduler_lock(app):
+    """Hold an exclusive lock on instance/scheduler.lock for this process's
+    lifetime. Returns False if another process already holds it."""
+    try:
+        import fcntl
+    except ImportError:  # non-POSIX dev machine: single process anyway
+        return True
+    path = os.path.join(app.instance_path, "scheduler.lock")
+    fh = open(path, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return False
+    app.extensions["scheduler_lock"] = fh  # keep the handle (and lock) alive
+    return True

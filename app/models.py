@@ -168,6 +168,113 @@ class LinkClick(db.Model):
     harvested_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
+class BitlyLink(db.Model):
+    """Every Bitly link the API token can see, whoever made it and wherever.
+
+    Filled by the Library sync (services/library_sync.py). Lifetime click
+    totals come straight from Bitly's summary endpoint, so the analytics
+    retention cleanup (which trims link_clicks) never shortens them.
+    """
+
+    __tablename__ = "bitly_links"
+
+    id = db.Column(db.Integer, primary_key=True)
+    bitly_id = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    link = db.Column(db.String(255), nullable=False)
+    long_url = db.Column(db.Text)
+    title = db.Column(db.String(512))
+    group_guid = db.Column(db.String(64))
+    tags_json = db.Column(db.Text)
+    custom_links_json = db.Column(db.Text)
+    created_by = db.Column(db.String(255))  # Bitly login that made the link
+    bitly_created_at = db.Column(db.DateTime, index=True)
+    # False when the link was archived in Bitly or no longer comes back from
+    # the API. Kept (not deleted) so favorites and history survive.
+    is_active = db.Column(db.Boolean, nullable=False, default=True, index=True)
+    total_clicks = db.Column(db.Integer, nullable=False, default=0, index=True)
+    last_clicked_at = db.Column(db.DateTime, index=True)
+    first_seen_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    last_seen_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    stats_refreshed_at = db.Column(db.DateTime, index=True)
+
+    daily = db.relationship(
+        "BitlyLinkDaily", backref="bitly_link", cascade="all, delete-orphan",
+        lazy="dynamic",
+    )
+
+    @property
+    def tags(self):
+        return _json_list(self.tags_json)
+
+    @property
+    def custom_links(self):
+        return _json_list(self.custom_links_json)
+
+    @property
+    def display_link(self):
+        """Prefer a branded custom back-half when Bitly reports one."""
+        custom = self.custom_links
+        return custom[0] if custom else self.link
+
+    @property
+    def domain(self):
+        return self.bitly_id.split("/", 1)[0] if self.bitly_id else ""
+
+    @property
+    def qr_code(self):
+        """The QRS Helper record that created this link, if any."""
+        return (
+            QRCode.query.filter_by(bitly_id=self.bitly_id)
+            .order_by(QRCode.id)
+            .first()
+        )
+
+
+class BitlyLinkDaily(db.Model):
+    """Per-day click counts for a Library link (days with clicks only)."""
+
+    __tablename__ = "bitly_link_daily"
+    __table_args__ = (db.UniqueConstraint("bitly_link_id", "day"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    bitly_link_id = db.Column(
+        db.Integer, db.ForeignKey("bitly_links.id"), nullable=False, index=True
+    )
+    day = db.Column(db.Date, nullable=False)
+    clicks = db.Column(db.Integer, nullable=False, default=0)
+
+
+class Favorite(db.Model):
+    """A user's favorite Library link."""
+
+    __tablename__ = "favorites"
+    __table_args__ = (db.UniqueConstraint("user_id", "bitly_link_id"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    bitly_link_id = db.Column(
+        db.Integer, db.ForeignKey("bitly_links.id"), nullable=False, index=True
+    )
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    user = db.relationship("User", backref=db.backref("favorites", cascade="all, delete-orphan"))
+    bitly_link = db.relationship(
+        "BitlyLink", backref=db.backref("favorites", cascade="all, delete-orphan")
+    )
+
+
+def _json_list(value):
+    import json
+
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except ValueError:
+        return []
+    return data if isinstance(data, list) else []
+
+
 class AppSetting(db.Model):
     __tablename__ = "app_settings"
 
@@ -184,6 +291,10 @@ SETTING_DEFAULTS = {
     "allow_bitly_default_domain": "false",
     "analytics_harvest_interval_min": "60",
     "analytics_retention_days": "365",
+    "library_sync_interval_min": "120",
+    "library_stats_batch_size": "200",
+    "stale_link_min_age_days": "90",
+    "stale_link_no_click_days": "90",
 }
 
 SETTING_DESCRIPTIONS = {
@@ -195,6 +306,10 @@ SETTING_DESCRIPTIONS = {
     "allow_bitly_default_domain": "If false, users may only use branded domains (true/false).",
     "analytics_harvest_interval_min": "Minutes between Bitly analytics harvests. Restart required to apply.",
     "analytics_retention_days": "Minimum days of click data to retain. 0 = keep forever.",
+    "library_sync_interval_min": "Minutes between Library syncs (imports every Bitly link and refreshes lifetime stats). Restart required to apply.",
+    "library_stats_batch_size": "Most links whose stats are refreshed per Library sync, to stay under Bitly's rate limits. Links refresh oldest-first.",
+    "stale_link_min_age_days": "A link must be at least this many days old to count as stale.",
+    "stale_link_no_click_days": "A link is stale when it has had no clicks in this many days.",
 }
 
 

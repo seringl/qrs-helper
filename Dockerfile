@@ -1,5 +1,5 @@
 # QRS Helper — DESIGN.md §13
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 # cairo for CairoSVG, fontconfig so cairo can find Inter, curl/unzip for
 # build-time asset downloads (curl is kept for the compose healthcheck),
@@ -39,11 +39,11 @@ RUN mkdir -p /opt/vendor/fonts /opt/vendor/vendor \
         https://github.com/google/fonts/raw/main/ofl/bebasneue/BebasNeue-Regular.ttf \
     && test -s /opt/vendor/fonts/BebasNeue-Regular.ttf \
     && curl -fsSL -o /opt/vendor/vendor/bootstrap.min.css \
-        https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css \
+        https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css \
     && curl -fsSL -o /opt/vendor/vendor/bootstrap.bundle.min.js \
-        https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js \
+        https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js \
     && curl -fsSL -o /opt/vendor/vendor/chart.umd.min.js \
-        https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js
+        https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js
 
 COPY . .
 RUN chmod +x docker-entrypoint.sh

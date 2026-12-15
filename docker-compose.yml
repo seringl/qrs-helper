@@ -20,7 +20,7 @@ services:
       start_period: 15s
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.30-alpine
     restart: unless-stopped
     ports:
       - "80:80"     # 301 → https (§16.2)

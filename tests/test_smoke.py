@@ -13,6 +13,16 @@ os.environ.setdefault("FLASK_ENV", "development")
 os.environ["ENABLE_SCHEDULER"] = "0"
 
 
+@pytest.fixture(autouse=True)
+def _no_dinopass(monkeypatch):
+    """Keep tests offline: password generation must not call dinopass.com."""
+    from app.admin import routes as admin_routes
+    from app.services import setup_service
+
+    monkeypatch.setattr(setup_service, "_dinopass_password", lambda: "test-temp-pass")
+    monkeypatch.setattr(admin_routes, "_dinopass_password", lambda: "test-temp-pass")
+
+
 @pytest.fixture()
 def app():
     os.environ["DATABASE_URL"] = "sqlite:///" + tempfile.mktemp(suffix=".db")
@@ -52,6 +62,10 @@ def test_create_requires_auth(client):
 
 
 def test_register_creates_no_access_user(app, client):
+    from app.models import set_setting
+
+    with app.app_context():
+        set_setting("open_registration", "true")  # off by default
     resp = client.post(
         "/auth/register",
         data={

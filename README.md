@@ -12,6 +12,11 @@ run entirely in Docker — the only thing you install is Docker itself.
   high-resolution PNG and a vector SVG, plus the full framed card.
 - **Short link only** — just a tidy, tracked Bitly link.
 
+- **Link Library** — every active Bitly link on the account (including links
+  made directly in Bitly), searchable by any user, with lifetime click stats.
+  Users keep favorites, see the links they made on **My links**, and review
+  links nobody clicks any more on **Stale links**.
+
 Other features: user accounts with roles (local or LDAP), an admin area for
 logos / Bitly domains / card templates / app settings, a click-analytics
 dashboard, and automatic hourly analytics harvesting.
@@ -70,6 +75,40 @@ Two methods are available, selectable in **Admin → QR Design**:
 The QR Design settings page also includes a live preview so you can verify the
 style before saving.
 
+## Link Library
+
+**Library → Browse the Library** lists every unarchived Bitly link in every
+Bitly group the API token's user can see. A background sync (every 120
+minutes by default, plus a **Run Library sync now** button in Admin → App
+Settings → Troubleshooting) imports new links and refreshes lifetime click
+totals in batches, least recently checked first, so a large account stays
+under Bitly's rate limits. Lifetime totals come straight from Bitly, so the
+analytics retention cleanup never shortens them.
+
+- **Favorites** — ☆ on any Library row adds it; ★ (or *Remove* on My links)
+  takes it off.
+- **My links** — your favorites plus every short link you created here.
+- **Stale links** — links at least 90 days old with no clicks in the last 90
+  days (both limits are App Settings), sortable, with CSV export. Nothing is
+  archived automatically; the page is for review only.
+
+Settings (Admin → App Settings): `library_sync_interval_min`,
+`library_stats_batch_size`, `stale_link_min_age_days`,
+`stale_link_no_click_days`. Optional `.env` keys:
+`BITLY_LIBRARY_GROUP_GUIDS` (limit to some groups) and
+`BITLY_REQUEST_INTERVAL_SEC` (pause between Bitly calls, default 1.0).
+
+## Updating an existing install
+
+```bash
+cp -a instance instance.backup-$(date +%Y%m%d)   # database, uploads, certs
+git pull
+docker compose up --build -d
+```
+
+New database tables are created automatically at start-up (`flask init-app`
+runs on every start and only adds what is missing; existing data is kept).
+
 ## External services
 
 - **Bitly** (required) — short links + click analytics. You supply your own token.
@@ -80,9 +119,17 @@ style before saving.
 
 ## Tests
 
+The production image doesn't include the tests or pytest, so run them in a
+throwaway container:
+
 ```bash
-docker compose exec app pytest
+docker compose run --rm --no-deps --entrypoint sh \
+  -v "$PWD/tests:/srv/qrs-helper/tests" \
+  -v "$PWD/requirements-dev.txt:/srv/qrs-helper/requirements-dev.txt" \
+  app -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
 ```
+
+Tests make no calls to Bitly, QRCode Monkey or Dinopass.
 
 ## License
 

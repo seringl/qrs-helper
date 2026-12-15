@@ -33,6 +33,14 @@
           </ul>
         </li>
         <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Library</a>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('library.index') }}">Browse the Library</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('library.mine') }}">My links &amp; favorites</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('library.stale') }}">Stale links</a></li>
+          </ul>
+        </li>
+        <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Review</a>
           <ul class="dropdown-menu dropdown-menu-end">
             <li><a class="dropdown-item" href="{{ url_for('stats.index') }}">Stats</a></li>

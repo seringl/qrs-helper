@@ -79,3 +79,89 @@ def get_metric(bitly_id, metric):
     if r.status_code != 200:
         raise BitlyError(f"Bitly {metric} failed ({r.status_code}): {r.text[:300]}")
     return r.json()
+
+
+# ── Library: read every link the token can see ──────────────────────────────
+# Used by services/library_sync.py. Read-only: nothing here creates, edits or
+# archives a Bitly link.
+
+class BitlyRateLimited(BitlyError):
+    """Bitly answered HTTP 429. Callers stop the run and resume next time."""
+
+
+MAX_PAGES = 1000  # safety stop: 100,000 links per group
+
+
+def parse_ts(value):
+    """Bitly timestamp (e.g. "2026-06-12T00:00:00+0000") → naive UTC datetime."""
+    from datetime import datetime, timezone
+
+    if not value:
+        return None
+    if value.endswith("+0000"):
+        value = value[:-5] + "+00:00"
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _get(path, params=None):
+    r = requests.get(f"{BASE}{path}", params=params, headers=_headers(), timeout=20)
+    if r.status_code == 429:
+        raise BitlyRateLimited("Bitly rate limit reached (HTTP 429)")
+    if r.status_code != 200:
+        raise BitlyError(f"Bitly GET {path} failed ({r.status_code}): {r.text[:300]}")
+    return r.json()
+
+
+def list_groups():
+    """Every group the token can see: [{'guid', 'name', 'is_active', ...}]."""
+    return _get("/groups").get("groups", [])
+
+
+def iter_group_bitlinks(group_guid, page_size=100):
+    """Yield every unarchived bitlink in a group, following pagination.
+
+    Bitly paginates with ``search_after`` (newer API) or ``page`` (older);
+    both are handled. Only the query parameters of a ``next`` URL are used,
+    never its host, so requests always go to api-ssl.bitly.com.
+    """
+    from urllib.parse import parse_qs, urlparse
+
+    params = {"size": page_size, "archived": "off"}
+    for _ in range(MAX_PAGES):
+        data = _get(f"/groups/{group_guid}/bitlinks", params)
+        links = data.get("links") or []
+        yield from links
+        if not links:
+            return
+        pag = data.get("pagination") or {}
+        if pag.get("search_after"):
+            params = {"size": page_size, "archived": "off",
+                      "search_after": pag["search_after"]}
+        elif pag.get("next"):
+            nxt = {k: v[0] for k, v in parse_qs(urlparse(pag["next"]).query).items()}
+            if not nxt or nxt == {k: str(v) for k, v in params.items()}:
+                return
+            params = nxt
+        else:
+            return
+
+
+def get_clicks_summary(bitly_id):
+    """Lifetime total clicks for a bitlink."""
+    data = _get(f"/bitlinks/{bitly_id}/clicks/summary", {"unit": "day", "units": -1})
+    return int(data.get("total_clicks") or 0)
+
+
+def get_daily_clicks(bitly_id):
+    """[(date, clicks)] for every day Bitly reports, oldest first."""
+    data = _get(f"/bitlinks/{bitly_id}/clicks", {"unit": "day", "units": -1})
+    out = []
+    for bucket in data.get("link_clicks", []):
+        ts = parse_ts(bucket.get("date"))
+        if ts is not None:
+            out.append((ts.date(), int(bucket.get("clicks") or 0)))
+    out.sort()
+    return out

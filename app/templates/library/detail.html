@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import star with context %}
+{% block title %}Library — {{ link.title or link.display_link }}{% endblock %}
+{% block content %}
+<p class="mb-2"><a href="{{ url_for('library.index') }}">&larr; Link Library</a></p>
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
+  <h1 class="h3 mb-0">{{ link.title or link.display_link }}
+    {% if not link.is_active %}<span class="badge text-bg-secondary align-middle">archived</span>{% endif %}
+  </h1>
+  {{ star(link, [link.id] if is_favorite else [], request.path, label=True) }}
+</div>
+<p class="mb-1">{% if link.display_link.startswith('https://') or link.display_link.startswith('http://') %}<a href="{{ link.display_link }}" target="_blank" rel="noopener noreferrer">{{ link.display_link }}</a>{% else %}{{ link.display_link }}{% endif %}
+  {% for c in link.custom_links[1:] %} · {{ c }}{% endfor %}
+  {% if link.custom_links and link.link not in link.custom_links %} · {{ link.link }}{% endif %}
+</p>
+<p class="text-muted text-break">&rarr; {{ link.long_url }}</p>
+
+<div class="row g-3 mb-4">
+  {% for label, value in [('Lifetime clicks', "{:,}".format(link.total_clicks) if link.stats_refreshed_at else 'pending'),
+                          ('Last 30 days', "{:,}".format(clicks_30)),
+                          ('Last 90 days', "{:,}".format(clicks_90)),
+                          ('Last click', link.last_clicked_at.strftime('%Y-%m-%d') if link.last_clicked_at else ('never' if link.stats_refreshed_at else '—'))] %}
+  <div class="col-6 col-md-3">
+    <div class="card shadow-sm h-100"><div class="card-body">
+      <div class="text-muted small">{{ label }}</div>
+      <div class="fs-4 fw-semibold">{{ value }}</div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-7">
+    <div class="card shadow-sm h-100"><div class="card-body">
+      <h2 class="h6 text-muted">Clicks by month — lifetime</h2>
+      <canvas id="monthly"></canvas>
+    </div></div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card shadow-sm h-100"><div class="card-body">
+      <h2 class="h6 text-muted">Clicks by day — last 90 days</h2>
+      <canvas id="recent"></canvas>
+    </div></div>
+  </div>
+</div>
+
+<div class="card shadow-sm"><div class="card-body">
+  <h2 class="h6 text-muted">Details</h2>
+  <dl class="row mb-0 small">
+    <dt class="col-sm-3">Created</dt>
+    <dd class="col-sm-9">{{ link.bitly_created_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if link.bitly_created_at else '—' }}</dd>
+    <dt class="col-sm-3">Created by</dt>
+    <dd class="col-sm-9">
+      {% if owner_qr %}{{ owner_qr.user.label }} in QRS Helper
+        {% if can_open_record %}(<a href="{{ url_for('create.result', qr_id=owner_qr.id) }}">open record</a>){% endif %}
+        {% if link.created_by %}· Bitly account {{ link.created_by }}{% endif %}
+      {% else %}{{ link.created_by or '—' }} (made directly in Bitly){% endif %}
+    </dd>
+    {% if link.tags %}<dt class="col-sm-3">Tags</dt>
+    <dd class="col-sm-9">{% for t in link.tags %}<span class="badge text-bg-light border">{{ t }}</span> {% endfor %}</dd>{% endif %}
+    <dt class="col-sm-3">Favorited by</dt>
+    <dd class="col-sm-9">{{ favorite_count }} user{{ '' if favorite_count == 1 else 's' }}</dd>
+    <dt class="col-sm-3">Stats refreshed</dt>
+    <dd class="col-sm-9">{{ link.stats_refreshed_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if link.stats_refreshed_at else 'Not yet. Stats refresh in batches on each Library sync.' }}</dd>
+  </dl>
+</div></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+  const C = {{ chart | tojson }};
+  const opts = { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } };
+  new Chart(document.getElementById('monthly'), {
+    type: 'bar',
+    data: { labels: C.monthly_labels, datasets: [{ label: 'Clicks', data: C.monthly_values, backgroundColor: '#1E395E' }] },
+    options: opts
+  });
+  new Chart(document.getElementById('recent'), {
+    type: 'line',
+    data: { labels: C.recent_labels, datasets: [{ label: 'Clicks', data: C.recent_values, borderColor: '#1E395E', tension: .25, pointRadius: 0, fill: false }] },
+    options: opts
+  });
+</script>
+{% endblock %}

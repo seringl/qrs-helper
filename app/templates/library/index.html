@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "library/_macros.html" import star, sync_note, pager with context %}
+{% block title %}Link Library{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+  <div>
+    <h1 class="h3 mb-0">Link Library</h1>
+    <div>{{ total_links }} active links · {{ "{:,}".format(total_clicks) }} lifetime clicks · {{ sync_note(last_sync) }}</div>
+  </div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('library.mine') }}">My links</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('library.stale') }}">Stale links</a>
+  </div>
+</div>
+
+<form class="card shadow-sm mb-3" method="get"><div class="card-body row g-2 align-items-end">
+  <div class="col-md-5">
+    <label class="form-label small mb-1" for="q">Search</label>
+    <input class="form-control" id="q" name="q" value="{{ q }}" placeholder="Title, URL, back-half, tag or creator">
+  </div>
+  <div class="col-md-2">
+    <label class="form-label small mb-1" for="domain">Domain</label>
+    <select class="form-select" id="domain" name="domain">
+      <option value="">All</option>
+      {% for d in domains %}<option value="{{ d }}" {% if d == domain %}selected{% endif %}>{{ d }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2">
+    <label class="form-label small mb-1" for="sort">Sort by</label>
+    <select class="form-select" id="sort" name="sort">
+      {% for key, label in [('clicks', 'Most clicks'), ('newest', 'Newest'), ('oldest', 'Oldest'), ('last_click', 'Last clicked'), ('title', 'Title')] %}
+      <option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-md-3 d-flex flex-column gap-1">
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" name="favorites" value="1" id="favorites" {% if only_favorites %}checked{% endif %}>
+      <label class="form-check-label small" for="favorites">My favorites only</label>
+    </div>
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" name="inactive" value="1" id="inactive" {% if show_inactive %}checked{% endif %}>
+      <label class="form-check-label small" for="inactive">Include archived links</label>
+    </div>
+    <button class="btn btn-primary btn-sm">Apply</button>
+  </div>
+</div></form>
+
+<div class="card shadow-sm"><div class="table-responsive">
+  <table class="table table-hover align-middle mb-0">
+    <thead><tr>
+      <th></th><th>Link</th><th>Created</th><th>Created by</th>
+      <th class="text-end">Lifetime clicks</th><th>Last click</th>
+    </tr></thead>
+    <tbody>
+    {% for l in page.items %}
+      {% set owner = app_owners.get(l.bitly_id) %}
+      <tr class="{{ 'text-muted' if not l.is_active }}">
+        <td>{{ star(l, favorite_ids, request.full_path) }}</td>
+        <td style="max-width: 28rem;">
+          <a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ l.title or l.display_link }}</a>
+          {% if not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}
+          <div class="small">{{ l.display_link }}</div>
+          <div class="small text-muted text-truncate" title="{{ l.long_url }}">{{ l.long_url }}</div>
+        </td>
+        <td class="text-nowrap">{{ l.bitly_created_at.strftime('%Y-%m-%d') if l.bitly_created_at else '—' }}</td>
+        <td class="small">{% if owner %}{{ owner.label }} <span class="text-muted">(QRS Helper)</span>{% else %}{{ l.created_by or '—' }}{% endif %}</td>
+        <td class="text-end">{% if l.stats_refreshed_at %}{{ "{:,}".format(l.total_clicks) }}{% else %}<span class="text-muted small">pending</span>{% endif %}</td>
+        <td class="text-nowrap">{{ l.last_clicked_at.strftime('%Y-%m-%d') if l.last_clicked_at else ('never' if l.stats_refreshed_at else '—') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-center text-muted py-4">
+        {% if q or domain or only_favorites %}No links match.{% else %}No links yet. They appear after the first Library sync with Bitly.{% endif %}
+      </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{{ pager(page, 'library.index') }}
+{% endblock %}

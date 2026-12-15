@@ -16,8 +16,8 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Blueprint, Response, abort, flash, redirect, render_template, request,
-    url_for,
+    Blueprint, Response, abort, current_app, flash, redirect, render_template,
+    request, url_for,
 )
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_
@@ -26,6 +26,7 @@ from .. import db
 from ..models import (
     BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting_int,
 )
+from ..services import bitly
 from ..utils import role_required
 
 bp = Blueprint("library", __name__)
@@ -210,7 +211,44 @@ def detail(link_id):
                           or current_user.role_at_least("reporter"))
         ),
         favorite_count=Favorite.query.filter_by(bitly_link_id=link.id).count(),
+        is_stale=_is_stale(link),
+        stale_min_age_days=get_setting_int("stale_link_min_age_days"),
+        stale_no_click_days=get_setting_int("stale_link_no_click_days"),
     )
+
+
+@bp.route("/<int:link_id>/delete", methods=["POST"])
+@login_required
+@role_required("user")
+def delete(link_id):
+    """Delete a stale link from the Library by archiving it in Bitly.
+
+    Only stale links can be deleted, and only after the confirmation box on
+    the link's page. Archiving keeps the short link redirecting (printed QR
+    codes keep working) and can be undone in Bitly.
+    """
+    link = db.session.get(BitlyLink, link_id) or abort(404)
+    if not _is_stale(link):
+        flash("Only stale links can be deleted from the Library.", "warning")
+        return redirect(url_for("library.detail", link_id=link.id))
+    if request.form.get("confirm") != "yes":
+        flash("Tick the confirmation box to delete this link.", "warning")
+        return redirect(url_for("library.detail", link_id=link.id))
+    try:
+        bitly.archive_bitlink(link.bitly_id)
+    except bitly.BitlyError as exc:
+        current_app.logger.warning("Library delete of %s failed: %s", link.bitly_id, exc)
+        flash(f"Bitly didn't archive {link.display_link}, so nothing changed. {exc}", "danger")
+        return redirect(url_for("library.detail", link_id=link.id))
+    link.is_active = False
+    link.removed_at = _now()
+    link.removed_by_id = current_user.id
+    db.session.commit()
+    current_app.logger.info("Library: %s archived in Bitly by user %s",
+                            link.bitly_id, current_user.id)
+    flash(f"Deleted {link.display_link} from the Library. It's archived in Bitly, "
+          "and the short link still redirects.", "success")
+    return redirect(url_for("library.stale"))
 
 
 @bp.route("/<int:link_id>/favorite", methods=["POST"])
@@ -276,6 +314,13 @@ def _stale_query():
         ),
     )
     return query, min_age, no_click
+
+
+def _is_stale(link):
+    if not link.is_active:
+        return False
+    query, _, _ = _stale_query()
+    return query.filter(BitlyLink.id == link.id).first() is not None
 
 
 STALE_SORTS = {

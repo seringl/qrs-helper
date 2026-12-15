@@ -196,6 +196,11 @@ class BitlyLink(db.Model):
     first_seen_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     last_seen_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     stats_refreshed_at = db.Column(db.DateTime, index=True)
+    # Set when someone deletes a stale link from the Library (archived in Bitly)
+    removed_at = db.Column(db.DateTime)
+    removed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+
+    removed_by = db.relationship("User", foreign_keys=[removed_by_id])
 
     daily = db.relationship(
         "BitlyLinkDaily", backref="bitly_link", cascade="all, delete-orphan",

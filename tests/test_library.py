@@ -340,6 +340,111 @@ def test_stale_thresholds_are_configurable(app, client, monkeypatch):
     assert b"Busy page" in page and b"Parks" in page and b"Quiet page" in page
 
 
+def _install_archive(monkeypatch, fake, fail=False):
+    """Fake bitly.archive_bitlink: archived links stop coming back from the
+    group listing, as with the real archived=off query."""
+    from app.services import bitly
+
+    archived = []
+
+    def archive(bid):
+        if fail:
+            raise bitly.BitlyError("Bitly archive failed (403): FORBIDDEN")
+        archived.append(bid)
+        for links in fake.links.values():
+            links[:] = [raw for raw in links if raw["id"] != bid]
+        return {"id": bid, "archived": True}
+
+    monkeypatch.setattr(bitly, "archive_bitlink", archive)
+    return archived
+
+
+def test_stale_link_can_be_deleted_after_confirming(app, client, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    archived = _install_archive(monkeypatch, fake)
+    sync_library(app)
+    uid = _login(app, client, "fran")
+    with app.app_context():
+        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
+        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+
+    assert b"Delete link" in client.get(f"/library/{quiet_id}").data      # stale
+    assert b"Delete link" not in client.get(f"/library/{busy_id}").data   # clicked 2 days ago
+
+    # No confirmation box → nothing happens
+    client.post(f"/library/{quiet_id}/delete")
+    # A link that isn't stale can't be deleted, even with confirmation
+    client.post(f"/library/{busy_id}/delete", data={"confirm": "yes"})
+    assert archived == []
+
+    resp = client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/library/stale")
+    assert archived == ["pcola.co/quiet"]
+    with app.app_context():
+        quiet = db_get(BitlyLink, quiet_id)
+        assert not quiet.is_active and quiet.removed_by_id == uid and quiet.removed_at
+    assert b"Quiet page" not in client.get("/library/stale").data
+    assert b"Quiet page" not in client.get("/library/").data
+    detail = client.get(f"/library/{quiet_id}").data
+    assert b"archived in Bitly" in detail and b"Delete link" not in detail
+
+    # Next sync: Bitly no longer lists it, so it stays deleted
+    sync_library(app)
+    with app.app_context():
+        assert not db_get(BitlyLink, quiet_id).is_active
+
+    # Unarchived in Bitly later → back in the Library, deletion note cleared
+    fake.links["G1"].append({"id": "pcola.co/quiet", "link": "https://pcola.co/quiet",
+                             "long_url": "https://example.org/quiet", "title": "Quiet page",
+                             "created_at": _bitly_ts(_now() - timedelta(days=300)),
+                             "created_by": "cityweb", "archived": False, "tags": [],
+                             "custom_bitlinks": []})
+    sync_library(app)
+    with app.app_context():
+        quiet = db_get(BitlyLink, quiet_id)
+        assert quiet.is_active and quiet.removed_at is None and quiet.removed_by_id is None
+
+
+def test_stale_delete_keeps_link_when_bitly_refuses(app, client, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    _install_archive(monkeypatch, fake, fail=True)
+    sync_library(app)
+    _login(app, client, "gil")
+    with app.app_context():
+        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
+    resp = client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"},
+                       follow_redirects=True)
+    assert b"nothing changed" in resp.data
+    with app.app_context():
+        quiet = db_get(BitlyLink, quiet_id)
+        assert quiet.is_active and quiet.removed_at is None
+
+
+def test_no_access_user_cannot_delete(app, client, monkeypatch):
+    from app.models import BitlyLink
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    archived = _install_archive(monkeypatch, fake)
+    sync_library(app)
+    _login(app, client, "hal", role="no_access")
+    with app.app_context():
+        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
+    assert client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"}).status_code == 403
+    assert archived == []
+
+
+def db_get(model, pk):
+    from app import db
+    return db.session.get(model, pk)
+
+
 def test_admin_manual_sync_and_settings(app, client, monkeypatch):
     FakeBitly().install(monkeypatch)
     _login(app, client, "gina", role="admin")
@@ -401,6 +506,13 @@ def test_init_app_adds_library_tables_to_existing_db(tmp_path, monkeypatch):
     con = sqlite3.connect(db_path)
     con.execute("CREATE TABLE app_settings (key VARCHAR(120) PRIMARY KEY, value TEXT)")
     con.execute("INSERT INTO app_settings VALUES ('site_title', 'Kept')")
+    # bitly_links as first shipped (before the removal columns)
+    con.execute("CREATE TABLE bitly_links (id INTEGER PRIMARY KEY, bitly_id VARCHAR(255) "
+                "NOT NULL UNIQUE, link VARCHAR(255) NOT NULL, is_active BOOLEAN NOT NULL, "
+                "total_clicks INTEGER NOT NULL, first_seen_at DATETIME NOT NULL, "
+                "last_seen_at DATETIME NOT NULL)")
+    con.execute("INSERT INTO bitly_links VALUES (1, 'pcola.co/x', 'https://pcola.co/x', 1, 7, "
+                "'2026-01-01', '2026-01-01')")
     con.commit()
     con.close()
 
@@ -416,6 +528,9 @@ def test_init_app_adds_library_tables_to_existing_db(tmp_path, monkeypatch):
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"bitly_links", "bitly_link_daily", "favorites"} <= tables
     assert con.execute("SELECT value FROM app_settings WHERE key='site_title'").fetchone()[0] == "Kept"
+    cols = {r[1] for r in con.execute("PRAGMA table_info(bitly_links)")}
+    assert {"removed_at", "removed_by_id"} <= cols
+    assert con.execute("SELECT total_clicks FROM bitly_links WHERE id=1").fetchone()[0] == 7
     con.close()
 
 

@@ -7,8 +7,42 @@
   <h1 class="h3 mb-0">{{ link.title or link.display_link }}
     {% if not link.is_active %}<span class="badge text-bg-secondary align-middle">archived</span>{% endif %}
   </h1>
-  {{ star(link, [link.id] if is_favorite else [], request.path, label=True) }}
+  <div class="d-flex gap-2">
+    {{ star(link, [link.id] if is_favorite else [], request.path, label=True) }}
+    {% if is_stale %}
+    <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#delete-link">Delete link</button>
+    {% endif %}
+  </div>
 </div>
+{% if is_stale %}
+<div class="alert alert-warning py-2 small mb-2">This link is stale: no clicks in the last {{ stale_no_click_days }} days and older than {{ stale_min_age_days }} days.</div>
+<div class="modal fade" id="delete-link" tabindex="-1" aria-labelledby="delete-link-title" aria-hidden="true">
+  <div class="modal-dialog"><div class="modal-content">
+    <form method="post" action="{{ url_for('library.delete', link_id=link.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="delete-link-title">Delete {{ link.display_link }}?</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p>This archives the link in Bitly and removes it from the Library for everyone.</p>
+        <ul class="small">
+          <li>The short link keeps redirecting, so printed QR codes don't break.</li>
+          <li>Its click history stays here, and it can be restored from Bitly's archived links.</li>
+        </ul>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="confirm" value="yes" id="delete-confirm" required>
+          <label class="form-check-label" for="delete-confirm">Yes, delete this link from the Library</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-danger">Delete link</button>
+      </div>
+    </form>
+  </div></div>
+</div>
+{% endif %}
 <p class="mb-1">{% if link.display_link.startswith('https://') or link.display_link.startswith('http://') %}<a href="{{ link.display_link }}" target="_blank" rel="noopener noreferrer">{{ link.display_link }}</a>{% else %}{{ link.display_link }}{% endif %}
   {% for c in link.custom_links[1:] %} · {{ c }}{% endfor %}
   {% if link.custom_links and link.link not in link.custom_links %} · {{ link.link }}{% endif %}
@@ -76,6 +110,8 @@
     <dd class="col-sm-9">{% for t in link.tags %}<span class="badge text-bg-light border">{{ t }}</span> {% endfor %}</dd>{% endif %}
     <dt class="col-sm-3">Favorited by</dt>
     <dd class="col-sm-9">{{ favorite_count }} user{{ '' if favorite_count == 1 else 's' }}</dd>
+    {% if link.removed_at %}<dt class="col-sm-3">Deleted</dt>
+    <dd class="col-sm-9">{{ link.removed_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ link.removed_by.label if link.removed_by else 'a former user' }} (archived in Bitly)</dd>{% endif %}
     <dt class="col-sm-3">Stats refreshed</dt>
     <dd class="col-sm-9">{{ link.stats_refreshed_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if link.stats_refreshed_at else 'Not yet. Stats refresh in batches on each Library sync.' }}</dd>
   </dl>

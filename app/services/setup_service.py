@@ -102,6 +102,10 @@ _ADDED_COLUMNS = {
         "qrm_token": "VARCHAR(255)",
         "qrm_token_at": "DATETIME",
     },
+    "bitly_links": {
+        "removed_at": "DATETIME",
+        "removed_by_id": "INTEGER REFERENCES users(id)",
+    },
 }
 
 

@@ -90,7 +90,11 @@ analytics retention cleanup never shortens them.
 - **My links** — your favorites plus every short link you created here.
 - **Stale links** — links at least 90 days old with no clicks in the last 90
   days (both limits are App Settings), sortable, with CSV export. Nothing is
-  archived automatically; the page is for review only.
+  archived automatically. Opening a stale link shows a **Delete link** button
+  (any user, after a confirmation box). It archives the link in Bitly
+  (`PATCH /v4/bitlinks/{id}`), which hides it from the Library but keeps the
+  short link redirecting, so printed QR codes still work. Unarchive it in
+  Bitly to bring it back. The Bitly token needs permission to edit links.
 
 Settings (Admin → App Settings): `library_sync_interval_min`,
 `library_stats_batch_size`, `stale_link_min_age_days`,

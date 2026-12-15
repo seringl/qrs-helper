@@ -82,8 +82,8 @@ def get_metric(bitly_id, metric):
 
 
 # ── Library: read every link the token can see ──────────────────────────────
-# Used by services/library_sync.py. Read-only: nothing here creates, edits or
-# archives a Bitly link.
+# Used by services/library_sync.py. Read-only, except archive_bitlink(), which
+# the Library's "Delete" button on a stale link calls.
 
 class BitlyRateLimited(BitlyError):
     """Bitly answered HTTP 429. Callers stop the run and resume next time."""
@@ -165,3 +165,21 @@ def get_daily_clicks(bitly_id):
             out.append((ts.date(), int(bucket.get("clicks") or 0)))
     out.sort()
     return out
+
+
+def archive_bitlink(bitly_id):
+    """Archive a bitlink in Bitly (PATCH /v4/bitlinks/{id} archived=true).
+
+    Archiving hides the link from Bitly's link list and from the Library, but
+    the short link keeps redirecting, so printed QR codes don't break. It can
+    be undone in Bitly by unarchiving the link.
+    """
+    r = requests.patch(
+        f"{BASE}/bitlinks/{bitly_id}", json={"archived": True},
+        headers=_headers(), timeout=TIMEOUT,
+    )
+    if r.status_code == 429:
+        raise BitlyRateLimited("Bitly rate limit reached; try again in a minute.")
+    if r.status_code != 200:
+        raise BitlyError(f"Bitly archive failed ({r.status_code}): {r.text[:300]}")
+    return r.json()

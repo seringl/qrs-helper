@@ -198,6 +198,7 @@ class BitlyLink(db.Model):
     stats_refreshed_at = db.Column(db.DateTime, index=True)
     # Set when someone deletes a stale link from the Library (archived in Bitly)
     removed_at = db.Column(db.DateTime)
+    retired_from_url = db.Column(db.Text)  # destination before it was retired
     removed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
 
     removed_by = db.relationship("User", foreign_keys=[removed_by_id])
@@ -300,6 +301,7 @@ SETTING_DEFAULTS = {
     "library_stats_batch_size": "200",
     "stale_link_min_age_days": "90",
     "stale_link_no_click_days": "90",
+    "retired_link_url": "",
 }
 
 SETTING_DESCRIPTIONS = {
@@ -315,6 +317,7 @@ SETTING_DESCRIPTIONS = {
     "library_stats_batch_size": "Most links whose stats are refreshed per Library sync, to stay under Bitly's rate limits. Links refresh oldest-first.",
     "stale_link_min_age_days": "A link must be at least this many days old to count as stale.",
     "stale_link_no_click_days": "A link is stale when it has had no clicks in this many days.",
+    "retired_link_url": "Default retired address (https://...) filled in when someone deletes a stale link. The short link is redirected here before it's archived in Bitly. Can be changed per link.",
 }
 
 

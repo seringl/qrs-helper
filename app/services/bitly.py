@@ -82,8 +82,8 @@ def get_metric(bitly_id, metric):
 
 
 # ── Library: read every link the token can see ──────────────────────────────
-# Used by services/library_sync.py. Read-only, except archive_bitlink(), which
-# the Library's "Delete" button on a stale link calls.
+# Used by services/library_sync.py. Read-only, except redirect_bitlink() and
+# archive_bitlink(), which the Library's "Delete" button on a stale link calls.
 
 class BitlyRateLimited(BitlyError):
     """Bitly answered HTTP 429. Callers stop the run and resume next time."""
@@ -183,3 +183,33 @@ def archive_bitlink(bitly_id):
     if r.status_code != 200:
         raise BitlyError(f"Bitly archive failed ({r.status_code}): {r.text[:300]}")
     return r.json()
+
+
+def redirect_bitlink(bitly_id, long_url):
+    """Point a bitlink at a new destination (PATCH /v4/bitlinks/{id} long_url).
+
+    Bitly only allows this on paid plans with redirects left this month, and
+    not for auto-branded links or links on a custom domain that was removed.
+    Raises BitlyError unless Bitly confirms the new destination.
+    """
+    r = requests.patch(
+        f"{BASE}/bitlinks/{bitly_id}", json={"long_url": long_url},
+        headers=_headers(), timeout=TIMEOUT,
+    )
+    if r.status_code == 429:
+        raise BitlyRateLimited("Bitly rate limit reached; try again in a minute.")
+    if r.status_code != 200:
+        hint = ""
+        if r.status_code in (402, 403):
+            hint = (" Changing where a link points needs a paid Bitly plan with "
+                    "redirects left this month, and a token whose user can edit "
+                    "links in that group.")
+        raise BitlyError(f"Bitly redirect failed ({r.status_code}): {r.text[:300]}{hint}")
+    data = r.json()
+    got = (data.get("long_url") or "").rstrip("/")
+    if got != long_url.rstrip("/"):
+        raise BitlyError(
+            "Bitly accepted the request but didn't change the destination "
+            f"(it still points to {data.get('long_url') or 'an unknown address'})."
+        )
+    return data

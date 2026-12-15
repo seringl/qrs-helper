@@ -104,6 +104,7 @@ _ADDED_COLUMNS = {
     },
     "bitly_links": {
         "removed_at": "DATETIME",
+        "retired_from_url": "TEXT",
         "removed_by_id": "INTEGER REFERENCES users(id)",
     },
 }

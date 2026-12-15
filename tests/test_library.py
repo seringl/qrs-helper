@@ -340,56 +340,85 @@ def test_stale_thresholds_are_configurable(app, client, monkeypatch):
     assert b"Busy page" in page and b"Parks" in page and b"Quiet page" in page
 
 
-def _install_archive(monkeypatch, fake, fail=False):
-    """Fake bitly.archive_bitlink: archived links stop coming back from the
-    group listing, as with the real archived=off query."""
+RETIRED = "https://www.cityofpensacola.com/retired-link"
+
+
+def _install_bitly_writes(monkeypatch, fake, fail_redirect=False, fail_archive=False):
+    """Fake bitly.redirect_bitlink / archive_bitlink. Archived links stop
+    coming back from the group listing, as with the real archived=off query."""
     from app.services import bitly
 
-    archived = []
+    calls = []
+
+    def redirect_(bid, url):
+        calls.append(("redirect", bid, url))
+        if fail_redirect:
+            raise bitly.BitlyError("Bitly redirect failed (402): UPGRADE_REQUIRED")
+        for links in fake.links.values():
+            for raw in links:
+                if raw["id"] == bid:
+                    raw["long_url"] = url
+        return {"id": bid, "long_url": url}
 
     def archive(bid):
-        if fail:
-            raise bitly.BitlyError("Bitly archive failed (403): FORBIDDEN")
-        archived.append(bid)
+        calls.append(("archive", bid))
+        if fail_archive:
+            raise bitly.BitlyError("Bitly archive failed (500): oops")
         for links in fake.links.values():
             links[:] = [raw for raw in links if raw["id"] != bid]
         return {"id": bid, "archived": True}
 
+    monkeypatch.setattr(bitly, "redirect_bitlink", redirect_)
     monkeypatch.setattr(bitly, "archive_bitlink", archive)
-    return archived
+    return calls
 
 
-def test_stale_link_can_be_deleted_after_confirming(app, client, monkeypatch):
+def _ids(app):
     from app.models import BitlyLink
+    with app.app_context():
+        return (BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id,
+                BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id)
+
+
+def test_stale_link_is_retired_then_archived(app, client, monkeypatch):
+    from app.models import BitlyLink, set_setting
     from app.services.library_sync import sync_library
 
     fake = FakeBitly().install(monkeypatch)
-    archived = _install_archive(monkeypatch, fake)
+    calls = _install_bitly_writes(monkeypatch, fake)
     sync_library(app)
     uid = _login(app, client, "fran")
+    quiet_id, busy_id = _ids(app)
     with app.app_context():
-        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
-        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+        set_setting("retired_link_url", RETIRED)
 
-    assert b"Delete link" in client.get(f"/library/{quiet_id}").data      # stale
-    assert b"Delete link" not in client.get(f"/library/{busy_id}").data   # clicked 2 days ago
+    page = client.get(f"/library/{quiet_id}").data
+    assert b"Delete link" in page and RETIRED.encode() in page      # prefilled default
+    assert b"Delete link" not in client.get(f"/library/{busy_id}").data
 
-    # No confirmation box → nothing happens
-    client.post(f"/library/{quiet_id}/delete")
-    # A link that isn't stale can't be deleted, even with confirmation
-    client.post(f"/library/{busy_id}/delete", data={"confirm": "yes"})
-    assert archived == []
+    # Refused: no confirmation, not stale, missing or bad retired address
+    client.post(f"/library/{quiet_id}/delete", data={"retired_url": RETIRED})
+    client.post(f"/library/{busy_id}/delete", data={"confirm": "yes", "retired_url": RETIRED})
+    client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes", "retired_url": ""})
+    client.post(f"/library/{quiet_id}/delete",
+                data={"confirm": "yes", "retired_url": "javascript:alert(1)"})
+    assert calls == []
 
-    resp = client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"})
+    # A per-link address overrides the default
+    custom = "https://example.org/moved"
+    resp = client.post(f"/library/{quiet_id}/delete",
+                       data={"confirm": "yes", "retired_url": custom})
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/library/stale")
-    assert archived == ["pcola.co/quiet"]
+    assert calls == [("redirect", "pcola.co/quiet", custom), ("archive", "pcola.co/quiet")]
     with app.app_context():
         quiet = db_get(BitlyLink, quiet_id)
         assert not quiet.is_active and quiet.removed_by_id == uid and quiet.removed_at
+        assert quiet.long_url == custom
+        assert quiet.retired_from_url == "https://example.org/quiet"
     assert b"Quiet page" not in client.get("/library/stale").data
     assert b"Quiet page" not in client.get("/library/").data
     detail = client.get(f"/library/{quiet_id}").data
-    assert b"archived in Bitly" in detail and b"Delete link" not in detail
+    assert b"archived in Bitly" in detail and b"https://example.org/quiet" in detail
 
     # Next sync: Bitly no longer lists it, so it stays deleted
     sync_library(app)
@@ -398,7 +427,7 @@ def test_stale_link_can_be_deleted_after_confirming(app, client, monkeypatch):
 
     # Unarchived in Bitly later → back in the Library, deletion note cleared
     fake.links["G1"].append({"id": "pcola.co/quiet", "link": "https://pcola.co/quiet",
-                             "long_url": "https://example.org/quiet", "title": "Quiet page",
+                             "long_url": custom, "title": "Quiet page",
                              "created_at": _bitly_ts(_now() - timedelta(days=300)),
                              "created_by": "cityweb", "archived": False, "tags": [],
                              "custom_bitlinks": []})
@@ -408,36 +437,103 @@ def test_stale_link_can_be_deleted_after_confirming(app, client, monkeypatch):
         assert quiet.is_active and quiet.removed_at is None and quiet.removed_by_id is None
 
 
-def test_stale_delete_keeps_link_when_bitly_refuses(app, client, monkeypatch):
+def test_failed_redirect_changes_nothing(app, client, monkeypatch):
     from app.models import BitlyLink
     from app.services.library_sync import sync_library
 
     fake = FakeBitly().install(monkeypatch)
-    _install_archive(monkeypatch, fake, fail=True)
+    calls = _install_bitly_writes(monkeypatch, fake, fail_redirect=True)
     sync_library(app)
     _login(app, client, "gil")
-    with app.app_context():
-        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
-    resp = client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"},
-                       follow_redirects=True)
-    assert b"nothing changed" in resp.data
+    quiet_id, _ = _ids(app)
+    resp = client.post(f"/library/{quiet_id}/delete",
+                       data={"confirm": "yes", "retired_url": RETIRED}, follow_redirects=True)
+    assert b"wasn&#39;t archived" in resp.data and b"UPGRADE_REQUIRED" in resp.data
+    assert [c[0] for c in calls] == ["redirect"]                       # never archived
     with app.app_context():
         quiet = db_get(BitlyLink, quiet_id)
         assert quiet.is_active and quiet.removed_at is None
+        assert quiet.long_url == "https://example.org/quiet" and quiet.retired_from_url is None
 
 
-def test_no_access_user_cannot_delete(app, client, monkeypatch):
+def test_failed_archive_keeps_link_and_retry_skips_redirect(app, client, monkeypatch):
     from app.models import BitlyLink
     from app.services.library_sync import sync_library
 
     fake = FakeBitly().install(monkeypatch)
-    archived = _install_archive(monkeypatch, fake)
+    calls = _install_bitly_writes(monkeypatch, fake, fail_archive=True)
+    sync_library(app)
+    _login(app, client, "ivy")
+    quiet_id, _ = _ids(app)
+    resp = client.post(f"/library/{quiet_id}/delete",
+                       data={"confirm": "yes", "retired_url": RETIRED}, follow_redirects=True)
+    assert b"still in the Library" in resp.data
+    with app.app_context():
+        quiet = db_get(BitlyLink, quiet_id)
+        assert quiet.is_active and quiet.long_url == RETIRED
+
+    # Retry once Bitly works: no second redirect (saves a monthly redirect)
+    calls.clear()
+    _install_bitly_writes(monkeypatch, fake)
+    from app.services import bitly
+    seen = []
+    orig_redirect, orig_archive = bitly.redirect_bitlink, bitly.archive_bitlink
+    monkeypatch.setattr(bitly, "redirect_bitlink", lambda b, u: seen.append("redirect") or orig_redirect(b, u))
+    monkeypatch.setattr(bitly, "archive_bitlink", lambda b: seen.append("archive") or orig_archive(b))
+    client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes", "retired_url": RETIRED})
+    assert seen == ["archive"]
+    with app.app_context():
+        assert not db_get(BitlyLink, quiet_id).is_active
+
+
+def test_no_access_user_cannot_delete(app, client, monkeypatch):
+    from app.services.library_sync import sync_library
+
+    fake = FakeBitly().install(monkeypatch)
+    calls = _install_bitly_writes(monkeypatch, fake)
     sync_library(app)
     _login(app, client, "hal", role="no_access")
+    quiet_id, _ = _ids(app)
+    resp = client.post(f"/library/{quiet_id}/delete",
+                       data={"confirm": "yes", "retired_url": RETIRED})
+    assert resp.status_code == 403 and calls == []
+
+
+def test_retired_link_setting_must_be_a_url(app, client):
+    from app.models import get_setting
+
+    _login(app, client, "root", role="admin")
+    client.post("/admin/settings", data={"retired_link_url": "not a url"})
     with app.app_context():
-        quiet_id = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id
-    assert client.post(f"/library/{quiet_id}/delete", data={"confirm": "yes"}).status_code == 403
-    assert archived == []
+        assert get_setting("retired_link_url") == ""
+    client.post("/admin/settings", data={"retired_link_url": RETIRED})
+    with app.app_context():
+        assert get_setting("retired_link_url") == RETIRED
+
+
+def test_redirect_bitlink_checks_bitly_changed_destination(monkeypatch):
+    from app.services import bitly
+
+    class Resp:
+        def __init__(self, status, body):
+            self.status_code, self._body, self.text = status, body, str(body)
+
+        def json(self):
+            return self._body
+
+    monkeypatch.setenv("BITLY_API_TOKEN", "t")
+    sent = []
+    monkeypatch.setattr(bitly.requests, "patch", lambda url, json, headers, timeout:
+                        sent.append((url, json)) or Resp(200, {"long_url": RETIRED + "/"}))
+    bitly.redirect_bitlink("pcola.co/x", RETIRED)            # trailing slash is fine
+    assert sent == [(bitly.BASE + "/bitlinks/pcola.co/x", {"long_url": RETIRED})]
+
+    monkeypatch.setattr(bitly.requests, "patch", lambda *a, **k: Resp(200, {"long_url": "https://old"}))
+    with pytest.raises(bitly.BitlyError, match="didn't change"):
+        bitly.redirect_bitlink("pcola.co/x", RETIRED)
+    monkeypatch.setattr(bitly.requests, "patch", lambda *a, **k: Resp(402, {"message": "UPGRADE_REQUIRED"}))
+    with pytest.raises(bitly.BitlyError, match="paid Bitly plan"):
+        bitly.redirect_bitlink("pcola.co/x", RETIRED)
 
 
 def db_get(model, pk):
@@ -529,7 +625,7 @@ def test_init_app_adds_library_tables_to_existing_db(tmp_path, monkeypatch):
     assert {"bitly_links", "bitly_link_daily", "favorites"} <= tables
     assert con.execute("SELECT value FROM app_settings WHERE key='site_title'").fetchone()[0] == "Kept"
     cols = {r[1] for r in con.execute("PRAGMA table_info(bitly_links)")}
-    assert {"removed_at", "removed_by_id"} <= cols
+    assert {"removed_at", "removed_by_id", "retired_from_url"} <= cols
     assert con.execute("SELECT total_clicks FROM bitly_links WHERE id=1").fetchone()[0] == 7
     con.close()
 

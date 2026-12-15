@@ -18,7 +18,7 @@ from ..models import (
 from ..services.analytics_harvester import cleanup_retention, harvest_all
 from ..services.qr_monkey import DEFAULT_QR_STYLE
 from ..services.setup_service import _dinopass_password
-from ..utils import role_required
+from ..utils import is_http_url, role_required
 
 # ── QR design constants ──────────────────────────────────────────────────────
 
@@ -409,7 +409,12 @@ def settings():
     if request.method == "POST":
         for key in SETTING_DEFAULTS:
             if key in request.form:
-                set_setting(key, request.form[key].strip())
+                value = request.form[key].strip()
+                if key == "retired_link_url" and value and not is_http_url(value):
+                    flash("Retired link URL must be a full http:// or https:// address; "
+                          "that setting wasn't changed.", "danger")
+                    continue
+                set_setting(key, value)
         flash("Settings saved.", "success")
         return redirect(url_for("admin.settings"))
     values = {k: get_setting(k) for k in SETTING_DEFAULTS}

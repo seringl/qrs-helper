@@ -167,6 +167,10 @@ def _upsert(raw, group_guid):
     link.created_by = raw.get("created_by")
     link.bitly_created_at = bitly.parse_ts(raw.get("created_at"))
     link.is_active = not raw.get("archived", False)
+    if link.is_active and link.removed_at:
+        # Someone unarchived it in Bitly after it was deleted from the Library
+        link.removed_at = None
+        link.removed_by_id = None
     link.last_seen_at = now
     return is_new
 

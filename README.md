@@ -90,10 +90,18 @@ analytics retention cleanup never shortens them.
 - **My links** — your favorites plus every short link you created here.
 - **Stale links** — links at least 90 days old with no clicks in the last 90
   days (both limits are App Settings), sortable, with CSV export. Nothing is
-  archived automatically; the page is for review only.
+  archived automatically. Opening a stale link shows a **Delete link** button
+  (any user, after a confirmation box). It asks for a **retired address**,
+  prefilled from the `retired_link_url` setting. QRS Helper first points the
+  short link there (`PATCH /v4/bitlinks/{id}` with `long_url`), so printed QR
+  codes land somewhere useful, then archives it in Bitly (`archived: true`),
+  which removes it from the Library. If the redirect fails, nothing changes.
+  Redirecting needs a paid Bitly plan with monthly redirects left, and doesn't
+  work on auto-branded links or links on a custom domain that was removed.
+  Unarchive a link in Bitly to bring it back.
 
 Settings (Admin → App Settings): `library_sync_interval_min`,
-`library_stats_batch_size`, `stale_link_min_age_days`,
+`library_stats_batch_size`, `stale_link_min_age_days`, `retired_link_url`,
 `stale_link_no_click_days`. Optional `.env` keys:
 `BITLY_LIBRARY_GROUP_GUIDS` (limit to some groups) and
 `BITLY_REQUEST_INTERVAL_SEC` (pause between Bitly calls, default 1.0).

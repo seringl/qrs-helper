@@ -16,17 +16,19 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Blueprint, Response, abort, flash, redirect, render_template, request,
-    url_for,
+    Blueprint, Response, abort, current_app, flash, redirect, render_template,
+    request, url_for,
 )
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_
 
 from .. import db
 from ..models import (
-    BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting_int,
+    BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting,
+    get_setting_int,
 )
-from ..utils import role_required
+from ..services import bitly
+from ..utils import is_http_url, role_required
 
 bp = Blueprint("library", __name__)
 
@@ -175,13 +177,19 @@ def detail(link_id):
         key = d.day.strftime("%Y-%m")
         monthly[key] = monthly.get(key, 0) + d.clicks
 
-    # Last 90 days, one point per day
+    # Every day from the link's creation (or first click) to today, zeros
+    # included, so the daily chart can zoom from 90 days out to the lifetime.
     by_day = {d.day: d.clicks for d in days}
-    recent_labels, recent_values = [], []
-    for i in range(89, -1, -1):
-        day = today - timedelta(days=i)
-        recent_labels.append(day.isoformat())
-        recent_values.append(by_day.get(day, 0))
+    starts = [d for d in (link.bitly_created_at and link.bitly_created_at.date(),
+                          days[0].day if days else None) if d]
+    first_day = min(starts) if starts else today - timedelta(days=89)
+    first_day = min(first_day, today)
+    daily_labels, daily_values = [], []
+    day = first_day
+    while day <= today:
+        daily_labels.append(day.isoformat())
+        daily_values.append(by_day.get(day, 0))
+        day += timedelta(days=1)
 
     owner_qr = link.qr_code
     return render_template(
@@ -195,8 +203,8 @@ def detail(link_id):
         chart={
             "monthly_labels": list(monthly.keys()),
             "monthly_values": list(monthly.values()),
-            "recent_labels": recent_labels,
-            "recent_values": recent_values,
+            "daily_labels": daily_labels,
+            "daily_values": daily_values,
         },
         owner_qr=owner_qr,
         can_open_record=bool(
@@ -204,7 +212,69 @@ def detail(link_id):
                           or current_user.role_at_least("reporter"))
         ),
         favorite_count=Favorite.query.filter_by(bitly_link_id=link.id).count(),
+        is_stale=_is_stale(link),
+        stale_min_age_days=get_setting_int("stale_link_min_age_days"),
+        stale_no_click_days=get_setting_int("stale_link_no_click_days"),
+        retired_link_url=get_setting("retired_link_url") or "",
     )
+
+
+@bp.route("/<int:link_id>/delete", methods=["POST"])
+@login_required
+@role_required("user")
+def delete(link_id):
+    """Delete a stale link from the Library: retire it, then archive it.
+
+    1. Redirect the short link to a retired address (required; prefilled from
+       the retired_link_url setting), so printed QR codes land somewhere
+       useful instead of the old page.
+    2. Archive it in Bitly, which removes it from the Library.
+
+    If step 1 fails nothing changes. If step 2 fails the link keeps its new
+    destination and stays in the Library, so it can be tried again.
+    """
+    link = db.session.get(BitlyLink, link_id) or abort(404)
+    back = redirect(url_for("library.detail", link_id=link.id))
+    if not _is_stale(link):
+        flash("Only stale links can be deleted from the Library.", "warning")
+        return back
+    if request.form.get("confirm") != "yes":
+        flash("Tick the confirmation box to delete this link.", "warning")
+        return back
+    retired_url = (request.form.get("retired_url") or "").strip()
+    if not is_http_url(retired_url):
+        flash("Enter the retired address as a full https:// link. Nothing changed.", "warning")
+        return back
+
+    original = link.long_url
+    if (original or "").rstrip("/") != retired_url.rstrip("/"):
+        try:
+            bitly.redirect_bitlink(link.bitly_id, retired_url)
+        except bitly.BitlyError as exc:
+            current_app.logger.warning("Library retire of %s failed: %s", link.bitly_id, exc)
+            flash(f"Bitly didn't redirect {link.display_link}, so nothing changed and it "
+                  f"wasn't archived. {exc}", "danger")
+            return back
+        link.retired_from_url = original
+        link.long_url = retired_url
+        db.session.commit()
+
+    try:
+        bitly.archive_bitlink(link.bitly_id)
+    except bitly.BitlyError as exc:
+        current_app.logger.warning("Library archive of %s failed: %s", link.bitly_id, exc)
+        flash(f"{link.display_link} now points to {retired_url}, but Bitly didn't archive "
+              f"it, so it's still in the Library. Try Delete again. {exc}", "danger")
+        return back
+    link.is_active = False
+    link.removed_at = _now()
+    link.removed_by_id = current_user.id
+    db.session.commit()
+    current_app.logger.info("Library: %s retired to %s and archived by user %s",
+                            link.bitly_id, retired_url, current_user.id)
+    flash(f"Deleted {link.display_link} from the Library. It now points to {retired_url} "
+          "and is archived in Bitly.", "success")
+    return redirect(url_for("library.stale"))
 
 
 @bp.route("/<int:link_id>/favorite", methods=["POST"])
@@ -270,6 +340,13 @@ def _stale_query():
         ),
     )
     return query, min_age, no_click
+
+
+def _is_stale(link):
+    if not link.is_active:
+        return False
+    query, _, _ = _stale_query()
+    return query.filter(BitlyLink.id == link.id).first() is not None
 
 
 STALE_SORTS = {

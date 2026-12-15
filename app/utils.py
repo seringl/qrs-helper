@@ -20,3 +20,16 @@ def role_required(min_role):
         return wrapper
 
     return decorator
+
+
+def is_http_url(value, max_length=2048):
+    """True for an absolute http(s) URL with a host and no spaces."""
+    from urllib.parse import urlsplit
+
+    if not value or len(value) > max_length or any(c.isspace() for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc)

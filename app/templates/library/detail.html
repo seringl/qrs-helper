@@ -7,8 +7,50 @@
   <h1 class="h3 mb-0">{{ link.title or link.display_link }}
     {% if not link.is_active %}<span class="badge text-bg-secondary align-middle">archived</span>{% endif %}
   </h1>
-  {{ star(link, [link.id] if is_favorite else [], request.path, label=True) }}
+  <div class="d-flex gap-2">
+    {{ star(link, [link.id] if is_favorite else [], request.path, label=True) }}
+    {% if is_stale %}
+    <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#delete-link">Delete link</button>
+    {% endif %}
+  </div>
 </div>
+{% if is_stale %}
+<div class="alert alert-warning py-2 small mb-2">This link is stale: no clicks in the last {{ stale_no_click_days }} days and older than {{ stale_min_age_days }} days.</div>
+<div class="modal fade" id="delete-link" tabindex="-1" aria-labelledby="delete-link-title" aria-hidden="true">
+  <div class="modal-dialog"><div class="modal-content">
+    <form method="post" action="{{ url_for('library.delete', link_id=link.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="delete-link-title">Retire and delete {{ link.display_link }}?</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p>This retires the link and then archives it in Bitly, which removes it from the Library for everyone.</p>
+        <div class="mb-3">
+          <label class="form-label fw-semibold" for="retired-url">Retired address</label>
+          <input class="form-control" type="url" id="retired-url" name="retired_url"
+                 value="{{ retired_link_url }}" placeholder="https://" required maxlength="2048">
+          <div class="form-text">The short link and any printed QR codes will send people here from now on.
+            {% if not retired_link_url %}{% if current_user.role_at_least('admin') %}Set a default in <a href="{{ url_for('admin.settings') }}">App Settings</a>.{% else %}An admin can set a default in App Settings.{% endif %}{% endif %}</div>
+        </div>
+        <ul class="small">
+          <li>It now points to <span class="text-break">{{ link.long_url }}</span>.</li>
+          <li>Changing where a link points uses one of your Bitly plan's monthly redirects.</li>
+          <li>Its click history stays here, and it can be unarchived in Bitly.</li>
+        </ul>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="confirm" value="yes" id="delete-confirm" required>
+          <label class="form-check-label" for="delete-confirm">Yes, retire and delete this link</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-danger">Retire and delete</button>
+      </div>
+    </form>
+  </div></div>
+</div>
+{% endif %}
 <p class="mb-1">{% if link.display_link.startswith('https://') or link.display_link.startswith('http://') %}<a href="{{ link.display_link }}" target="_blank" rel="noopener noreferrer">{{ link.display_link }}</a>{% else %}{{ link.display_link }}{% endif %}
   {% for c in link.custom_links[1:] %} · {{ c }}{% endfor %}
   {% if link.custom_links and link.link not in link.custom_links %} · {{ link.link }}{% endif %}
@@ -29,20 +71,36 @@
   {% endfor %}
 </div>
 
-<div class="row g-4 mb-4">
-  <div class="col-lg-7">
-    <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Clicks by month — lifetime</h2>
-      <canvas id="monthly"></canvas>
+<div class="row g-4 mb-2">
+  <div class="col-12">
+    <div class="card shadow-sm"><div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h6 text-muted mb-0">Clicks by day</h2>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Date range">
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="30">30 days</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="90">90 days</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="365">1 year</button>
+          <button type="button" class="btn btn-outline-secondary" data-daily-range="0">All</button>
+        </div>
+      </div>
+      <div style="position: relative; height: 300px;"><canvas id="daily" aria-label="Clicks by day" role="img"></canvas></div>
+      <div class="small text-muted mt-2" id="daily-summary" aria-live="polite"></div>
     </div></div>
   </div>
-  <div class="col-lg-5">
-    <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Clicks by day — last 90 days</h2>
-      <canvas id="recent"></canvas>
+  <div class="col-12">
+    <div class="card shadow-sm"><div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h6 text-muted mb-0">Clicks by month — lifetime</h2>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="monthly-reset" disabled>Reset zoom</button>
+      </div>
+      <div style="position: relative; height: 260px;"><canvas id="monthly" aria-label="Clicks by month" role="img"></canvas></div>
+      <div class="small text-muted mt-2" id="monthly-summary" aria-live="polite"></div>
     </div></div>
   </div>
 </div>
+<p class="small text-muted mb-4">Hover over a chart (or tap it) to see the exact count for that day or month.
+  Drag across a chart to zoom in, hold Shift and drag to move left or right,
+  or use Ctrl/&#8984; + scroll or pinch to zoom. Double-click a chart to zoom back out.</p>
 
 <div class="card shadow-sm"><div class="card-body">
   <h2 class="h6 text-muted">Details</h2>
@@ -60,6 +118,10 @@
     <dd class="col-sm-9">{% for t in link.tags %}<span class="badge text-bg-light border">{{ t }}</span> {% endfor %}</dd>{% endif %}
     <dt class="col-sm-3">Favorited by</dt>
     <dd class="col-sm-9">{{ favorite_count }} user{{ '' if favorite_count == 1 else 's' }}</dd>
+    {% if link.removed_at %}<dt class="col-sm-3">Deleted</dt>
+    <dd class="col-sm-9">{{ link.removed_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ link.removed_by.label if link.removed_by else 'a former user' }} (archived in Bitly)</dd>{% endif %}
+    {% if link.retired_from_url %}<dt class="col-sm-3">Before retiring</dt>
+    <dd class="col-sm-9 text-break">Pointed to {{ link.retired_from_url }}</dd>{% endif %}
     <dt class="col-sm-3">Stats refreshed</dt>
     <dd class="col-sm-9">{{ link.stats_refreshed_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if link.stats_refreshed_at else 'Not yet. Stats refresh in batches on each Library sync.' }}</dd>
   </dl>
@@ -67,19 +129,8 @@
 {% endblock %}
 
 {% block scripts %}
+<script type="application/json" id="library-chart-data">{{ chart | tojson }}</script>
 <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
-<script>
-  const C = {{ chart | tojson }};
-  const opts = { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } };
-  new Chart(document.getElementById('monthly'), {
-    type: 'bar',
-    data: { labels: C.monthly_labels, datasets: [{ label: 'Clicks', data: C.monthly_values, backgroundColor: '#1E395E' }] },
-    options: opts
-  });
-  new Chart(document.getElementById('recent'), {
-    type: 'line',
-    data: { labels: C.recent_labels, datasets: [{ label: 'Clicks', data: C.recent_values, borderColor: '#1E395E', tension: .25, pointRadius: 0, fill: false }] },
-    options: opts
-  });
-</script>
+<script src="{{ url_for('static', filename='vendor/chartjs-plugin-zoom.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/library-charts.js') }}"></script>
 {% endblock %}

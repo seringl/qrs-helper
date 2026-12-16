@@ -238,6 +238,37 @@
       </ul>
     </div></div>
 
+    <div class="card shadow-sm mb-4" id="entra"><div class="card-body">
+      <h2 class="h5">Sign in with Microsoft (Entra ID)</h2>
+      <p>Staff sign in with their Microsoft work account; no password is stored here.
+      To turn it on:</p>
+      <ol>
+        <li>In the Entra admin center, under App registrations, add a new registration
+        (single tenant). Add a <strong>Web</strong> redirect URI of your site's address plus
+        <code>/auth/callback</code>; App Settings shows the exact value once
+        <code>PUBLIC_BASE_URL</code> is set.</li>
+        <li>Under Certificates &amp; secrets, add a client secret and copy its <em>value</em>.
+        Note its expiry date: sign-in stops when it expires.</li>
+        <li>In <code>.env</code>, set <code>PUBLIC_BASE_URL</code>, <code>ENTRA_TENANT_ID</code>,
+        <code>ENTRA_CLIENT_ID</code> and <code>ENTRA_CLIENT_SECRET</code>, then restart.</li>
+        <li>In App Settings, set <strong>Entra link domains</strong> to your sign-in domain.
+        Until it's set, nobody can link or get a new account.</li>
+      </ol>
+      <p><strong>Who gets in.</strong> On a first Microsoft sign-in, someone with no account
+      gets a new one with the <strong>Entra default role</strong> (no_access unless you change
+      it), and an admin grants access on the Users page. To limit sign-in to certain people,
+      turn on "Assignment required" on the app's Enterprise application in Entra and assign
+      them, or set <strong>Entra auto create</strong> to false and add people on the Users page first.</p>
+      <p><strong>Existing accounts.</strong> On the Users page, set an account's sign-in method
+      to Microsoft. It links on that person's next Microsoft sign-in if its username or email
+      equals their Microsoft sign-in name. An account that already has a role (or custom
+      back-halves) needs their <strong>Entra Object ID</strong> pasted first; it's on their
+      user page in Entra. Their links and history stay with the account.</p>
+      <p class="mb-0"><strong>Passwords.</strong> Once Microsoft sign-in is on, setting
+      <strong>Allow password sign-in</strong> to false turns off local passwords for everyone
+      except the built-in admin account, which always keeps its password as a way in.</p>
+    </div></div>
+
     <div class="card shadow-sm" id="background-jobs"><div class="card-body">
       <h2 class="h5">Background jobs &amp; Troubleshooting</h2>
       <p>Three jobs run on their own in the background. The Troubleshooting card on the

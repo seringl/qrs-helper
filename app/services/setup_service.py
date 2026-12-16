@@ -102,11 +102,21 @@ _ADDED_COLUMNS = {
         "qrm_token": "VARCHAR(255)",
         "qrm_token_at": "DATETIME",
     },
+    "users": {
+        "entra_oid": "VARCHAR(64)",
+    },
     "bitly_links": {
         "removed_at": "DATETIME",
         "retired_from_url": "TEXT",
         "removed_by_id": "INTEGER REFERENCES users(id)",
     },
+}
+
+
+# Indexes to create when their column is added above (SQLite can't add a
+# UNIQUE column with ALTER TABLE, so uniqueness comes from an index).
+_ADDED_INDEXES = {
+    ("users", "entra_oid"): "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_entra_oid ON users (entra_oid)",
 }
 
 
@@ -124,6 +134,8 @@ def _ensure_columns():
                     text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
                 )
                 print(f"Schema upgrade: added {table}.{name}")
+                if (table, name) in _ADDED_INDEXES:
+                    db.session.execute(text(_ADDED_INDEXES[(table, name)]))
     db.session.commit()
 
 

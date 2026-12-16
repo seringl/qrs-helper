@@ -125,6 +125,22 @@ runs on every start and only adds what is missing; existing data is kept).
 - **Dinopass** (optional) — memorable first-run admin password; falls back to a
   local random password if unreachable.
 
+## Extra sites on the same server
+
+QRS Helper's nginx holds ports 80 and 443. To serve another app on this server
+under its own host name, put an nginx `server` block for that name in
+`instance/nginx-sites/<name>.conf` on the host, then test and reload:
+
+```bash
+docker compose exec nginx nginx -t && docker compose exec nginx nginx -s reload
+```
+
+QRS Helper stays the default site, so every other name and the bare IP address
+still reach it. An extra site can proxy to a port another container publishes
+on this host as `https://host.docker.internal:<port>`, and can use the same
+certificate files as QRS Helper (`/etc/nginx/ssl/cert.pem` and `key.pem`). The
+folder is empty by default; delete a file and reload to remove a site.
+
 ## Tests
 
 The production image doesn't include the tests or pytest, so run them in a

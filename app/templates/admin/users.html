@@ -29,12 +29,25 @@
     <div class="col-md-1">
       <button class="btn btn-primary w-100">Add</button>
     </div>
+    <div class="col-md-3">
+      <label class="form-label" for="nu-auth">Sign-in method</label>
+      <select class="form-select" id="nu-auth" name="auth_type">
+        <option value="local" selected>Password (local)</option>
+        <option value="entra">Sign in with Microsoft</option>
+      </select>
+    </div>
+    <div class="col-md-5">
+      <label class="form-label" for="nu-oid">Entra Object ID <span class="text-muted">(optional, Microsoft only)</span></label>
+      <input class="form-control font-monospace" id="nu-oid" name="entra_oid" placeholder="00000000-0000-0000-0000-000000000000">
+    </div>
     <div class="col-12">
       <div class="form-check">
         <input class="form-check-input" type="checkbox" id="nu-backhalves" name="can_custom_backhalves">
         <label class="form-check-label" for="nu-backhalves">Allow custom back-halves</label>
       </div>
-      <div class="form-text">A temporary password is generated and shown once; the user must change it on first login.</div>
+      <div class="form-text">Password accounts get a temporary password, shown once, that they must change on first login.
+        Microsoft accounts have no password here: they link on their first Microsoft sign-in by their sign-in
+        name, or at once if you paste their Entra Object ID.</div>
     </div>
   </form>
 </div></div>
@@ -51,7 +64,16 @@
       <form method="post" action="{{ url_for('admin.update_user', user_id=u.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <td>{{ u.username }}<br><small class="text-muted">{{ u.display_name or '' }}</small></td>
-      <td><span class="badge text-bg-{{ 'info' if u.auth_type == 'ldap' else 'secondary' }}">{{ u.auth_type }}</span></td>
+      <td style="min-width:14rem;">
+        <select class="form-select form-select-sm mb-1" name="auth_type" aria-label="Sign-in method for {{ u.username }}">
+          <option value="local" {% if u.auth_type == 'local' %}selected{% endif %}>Password (local)</option>
+          <option value="entra" {% if u.auth_type == 'entra' %}selected{% endif %}>Microsoft</option>
+          {% if u.auth_type == 'ldap' %}<option value="ldap" selected>Directory (LDAP)</option>{% endif %}
+        </select>
+        <input class="form-control form-control-sm font-monospace" name="entra_oid" value="{{ u.entra_oid or '' }}"
+               placeholder="Entra Object ID" aria-label="Entra Object ID for {{ u.username }}">
+        {% if u.auth_type == 'entra' %}<small class="{{ 'text-success' if u.entra_oid else 'text-muted' }}">{{ 'Linked' if u.entra_oid else 'Links on first sign-in' }}</small>{% endif %}
+      </td>
       <td>
         <select class="form-select form-select-sm" name="role">
           {% for r in roles %}<option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ r }}</option>{% endfor %}

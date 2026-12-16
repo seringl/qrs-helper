@@ -28,6 +28,22 @@
       </form>
     </div></div>
 
+    <div class="card shadow-sm mb-4"><div class="card-body">
+      <h2 class="h5">Sign in with Microsoft</h2>
+      {% if entra_on %}
+      <p class="mb-2"><span class="badge text-bg-success">On</span></p>
+      {% else %}
+      <p class="mb-2"><span class="badge text-bg-secondary">Off</span>
+        <span class="small text-muted">Set in <code>.env</code>, then restart: {{ entra_missing | join(', ') }}</span></p>
+      {% endif %}
+      {% if entra_redirect %}
+      <p class="small mb-2">Redirect URI to register in Entra (Web platform):<br><code>{{ entra_redirect }}</code></p>
+      {% endif %}
+      <p class="small text-muted mb-0">The settings that start with <em>Entra</em> and
+      <em>Allow password sign-in</em> on the right control who can link and what role new
+      accounts get. <a href="{{ url_for('main.help_page') }}#entra">Setup steps in Help</a>.</p>
+    </div></div>
+
     <div class="card shadow-sm"><div class="card-body">
       <h2 class="h5">Troubleshooting</h2>
       <p class="text-muted small">Manual triggers for the background jobs. They

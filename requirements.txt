@@ -9,6 +9,8 @@ Flask-Bcrypt==1.0.1
 SQLAlchemy==2.1.10
 python-dotenv==1.2.4
 requests==2.34.2
+PyJWT==2.15.1          # Sign in with Microsoft (Entra ID) token checks
+cryptography==51.0.1   # RS256 signatures for PyJWT
 Pillow==13.0.0
 cairosvg==2.9.1
 ldap3==2.9.1

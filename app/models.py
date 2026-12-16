@@ -22,7 +22,11 @@ class User(db.Model, UserMixin):
     email = db.Column(db.String(255))
     display_name = db.Column(db.String(120))
     password_hash = db.Column(db.String(255), nullable=True)  # NULL for LDAP users
-    auth_type = db.Column(db.String(10), nullable=False, default="local")
+    auth_type = db.Column(db.String(10), nullable=False, default="local")  # local | ldap | entra
+    # Entra object ID (oid), saved on the first Sign in with Microsoft or
+    # pasted by an admin; later sign-ins match on it, so a changed email or
+    # name doesn't matter. One account per Microsoft identity.
+    entra_oid = db.Column(db.String(64), unique=True)
     role = db.Column(db.String(20), nullable=False, default="no_access")
     can_custom_backhalves = db.Column(db.Boolean, nullable=False, default=False)
     default_logo_id = db.Column(db.Integer, db.ForeignKey("logos.id"), nullable=True)
@@ -302,6 +306,11 @@ SETTING_DEFAULTS = {
     "stale_link_min_age_days": "90",
     "stale_link_no_click_days": "90",
     "retired_link_url": "",
+    "allow_password_signin": "true",
+    "entra_link_domains": "",
+    "entra_auto_create": "true",
+    "entra_default_role": "no_access",
+    "entra_require_oid": "true",
 }
 
 SETTING_DESCRIPTIONS = {
@@ -318,6 +327,11 @@ SETTING_DESCRIPTIONS = {
     "stale_link_min_age_days": "A link must be at least this many days old to count as stale.",
     "stale_link_no_click_days": "A link is stale when it has had no clicks in this many days.",
     "retired_link_url": "Default retired address (https://...) filled in when someone deletes a stale link. The short link is redirected here before it's archived in Bitly. Can be changed per link.",
+    "allow_password_signin": "Once Sign in with Microsoft is set up, false turns off local password sign-in for everyone except the ADMIN_USERNAME account, which keeps its password as a way in (true/false).",
+    "entra_link_domains": "Sign-in domains for Sign in with Microsoft, comma-separated (e.g. example.org). Only these Microsoft accounts can link to an existing account or get a new one. Empty = no one can until set.",
+    "entra_auto_create": "Make an account on someone's first Sign in with Microsoft when none matches (true/false). False = an admin adds them first.",
+    "entra_default_role": "Role for accounts made on a first Microsoft sign-in: no_access, user or reporter. no_access waits for an admin to grant access.",
+    "entra_require_oid": "Existing accounts with a role above no_access (or custom back-halves) link to Microsoft only after an admin pastes their Entra Object ID on the Users page (true/false). Keeps a reassigned sign-in name from inheriting access.",
 }
 
 

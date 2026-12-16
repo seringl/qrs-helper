@@ -53,39 +53,44 @@
 </div></div>
 
 <div class="card shadow-sm"><div class="table-responsive">
-  <table class="table align-middle mb-0">
+  <table class="table align-middle mb-0" data-sortable>
     <thead><tr>
       <th>Username</th><th>Auth</th><th>Role</th><th>Custom back-halves</th>
       <th>Active</th><th>Session expiry (days)</th><th>Last login</th><th></th>
     </tr></thead>
     <tbody>
     {% for u in users %}
+    {% set fid = 'user-' ~ u.id %}
     <tr>
-      <form method="post" action="{{ url_for('admin.update_user', user_id=u.id) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <td>{{ u.username }}<br><small class="text-muted">{{ u.display_name or '' }}</small></td>
-      <td style="min-width:14rem;">
-        <select class="form-select form-select-sm mb-1" name="auth_type" aria-label="Sign-in method for {{ u.username }}">
+      <td data-sort="{{ u.username }}">
+        <a href="{{ url_for('admin.edit_user', user_id=u.id) }}" title="Edit name, username and email">{{ u.username }}</a>
+        <br><small class="text-muted">{{ u.display_name or '' }}</small>
+      </td>
+      <td style="min-width:14rem;" data-sort="{{ {'local': 'Password', 'entra': 'Microsoft', 'ldap': 'Directory'}.get(u.auth_type, u.auth_type) }}">
+        <select class="form-select form-select-sm mb-1" name="auth_type" form="{{ fid }}" aria-label="Sign-in method for {{ u.username }}">
           <option value="local" {% if u.auth_type == 'local' %}selected{% endif %}>Password (local)</option>
           <option value="entra" {% if u.auth_type == 'entra' %}selected{% endif %}>Microsoft</option>
           {% if u.auth_type == 'ldap' %}<option value="ldap" selected>Directory (LDAP)</option>{% endif %}
         </select>
-        <input class="form-control form-control-sm font-monospace" name="entra_oid" value="{{ u.entra_oid or '' }}"
+        <input class="form-control form-control-sm font-monospace" name="entra_oid" form="{{ fid }}" value="{{ u.entra_oid or '' }}"
                placeholder="Entra Object ID" aria-label="Entra Object ID for {{ u.username }}">
         {% if u.auth_type == 'entra' %}<small class="{{ 'text-success' if u.entra_oid else 'text-muted' }}">{{ 'Linked' if u.entra_oid else 'Links on first sign-in' }}</small>{% endif %}
       </td>
-      <td>
-        <select class="form-select form-select-sm" name="role">
+      <td data-sort="{{ roles.index(u.role) if u.role in roles else 0 }}">
+        <select class="form-select form-select-sm" name="role" form="{{ fid }}" aria-label="Role for {{ u.username }}">
           {% for r in roles %}<option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
         </select>
       </td>
-      <td class="text-center"><input class="form-check-input" type="checkbox" name="can_custom_backhalves" {% if u.can_custom_backhalves %}checked{% endif %}></td>
-      <td class="text-center"><input class="form-check-input" type="checkbox" name="is_active" {% if u.is_active %}checked{% endif %} {% if u.id == current_user.id %}disabled{% endif %}></td>
-      <td><input class="form-control form-control-sm" name="session_expiry_days" value="{{ u.session_expiry_days if u.session_expiry_days is not none else '' }}" placeholder="global" style="width:6rem;"></td>
-      <td><small>{{ u.last_login.strftime('%Y-%m-%d') if u.last_login else 'never' }}</small></td>
+      <td class="text-center" data-sort="{{ 1 if u.can_custom_backhalves else 0 }}"><input class="form-check-input" type="checkbox" name="can_custom_backhalves" form="{{ fid }}" aria-label="Custom back-halves for {{ u.username }}" {% if u.can_custom_backhalves %}checked{% endif %}></td>
+      <td class="text-center" data-sort="{{ 1 if u.is_active else 0 }}"><input class="form-check-input" type="checkbox" name="is_active" form="{{ fid }}" aria-label="{{ u.username }} is active" {% if u.is_active %}checked{% endif %} {% if u.id == current_user.id %}disabled{% endif %}></td>
+      <td data-sort="{{ u.session_expiry_days if u.session_expiry_days is not none else '' }}"><input class="form-control form-control-sm" name="session_expiry_days" form="{{ fid }}" value="{{ u.session_expiry_days if u.session_expiry_days is not none else '' }}" placeholder="global" style="width:6rem;" aria-label="Session expiry for {{ u.username }}"></td>
+      <td data-sort="{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '' }}"><small>{{ u.last_login.strftime('%Y-%m-%d') if u.last_login else 'never' }}</small></td>
       <td class="text-end text-nowrap">
-        <button class="btn btn-sm btn-primary">Save</button>
-      </form>
+        <form id="{{ fid }}" method="post" action="{{ url_for('admin.update_user', user_id=u.id) }}" class="d-inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-primary">Save</button>
+        </form>
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.edit_user', user_id=u.id) }}">Edit</a>
         {% if u.auth_type == 'local' %}
         <form method="post" action="{{ url_for('admin.reset_user_password', user_id=u.id) }}" class="d-inline"
               onsubmit="return confirm('Reset password for {{ u.username }}?');">

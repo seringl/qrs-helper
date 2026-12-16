@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "library/_macros.html" import star, sync_note, pager with context %}
+{% from "library/_macros.html" import star, sync_note, pager, sort_th with context %}
 {% block title %}Link Library{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
@@ -14,23 +14,17 @@
 </div>
 
 <form class="card shadow-sm mb-3" method="get"><div class="card-body row g-2 align-items-end">
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <input type="hidden" name="dir" value="{{ direction }}">
   <div class="col-md-5">
     <label class="form-label small mb-1" for="q">Search</label>
     <input class="form-control" id="q" name="q" value="{{ q }}" placeholder="Title, URL, back-half, tag or creator">
   </div>
-  <div class="col-md-2">
+  <div class="col-md-4">
     <label class="form-label small mb-1" for="domain">Domain</label>
     <select class="form-select" id="domain" name="domain">
       <option value="">All</option>
       {% for d in domains %}<option value="{{ d }}" {% if d == domain %}selected{% endif %}>{{ d }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="col-md-2">
-    <label class="form-label small mb-1" for="sort">Sort by</label>
-    <select class="form-select" id="sort" name="sort">
-      {% for key, label in [('clicks', 'Most clicks'), ('newest', 'Newest'), ('oldest', 'Oldest'), ('last_click', 'Last clicked'), ('title', 'Title')] %}
-      <option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
     </select>
   </div>
   <div class="col-md-3 d-flex flex-column gap-1">
@@ -49,8 +43,12 @@
 <div class="card shadow-sm"><div class="table-responsive">
   <table class="table table-hover align-middle mb-0">
     <thead><tr>
-      <th></th><th>Link</th><th>Created</th><th>Created by</th>
-      <th class="text-end">Lifetime clicks</th><th>Last click</th>
+      <th><span class="visually-hidden">Favorite</span></th>
+      {{ sort_th('Link', 'title', sort, direction, 'library.index') }}
+      {{ sort_th('Created', 'created', sort, direction, 'library.index') }}
+      {{ sort_th('Created by', 'created_by', sort, direction, 'library.index') }}
+      {{ sort_th('Lifetime clicks', 'clicks', sort, direction, 'library.index', 'text-end') }}
+      {{ sort_th('Last click', 'last_click', sort, direction, 'library.index') }}
     </tr></thead>
     <tbody>
     {% for l in page.items %}

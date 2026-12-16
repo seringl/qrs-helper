@@ -34,13 +34,70 @@ bp = Blueprint("library", __name__)
 
 PAGE_SIZE = 50
 
-SORTS = {
-    "clicks": (BitlyLink.total_clicks.desc(), BitlyLink.id.desc()),
-    "newest": (BitlyLink.bitly_created_at.desc(), BitlyLink.id.desc()),
-    "oldest": (BitlyLink.bitly_created_at.asc(), BitlyLink.id.asc()),
-    "last_click": (BitlyLink.last_clicked_at.desc(), BitlyLink.id.desc()),
-    "title": (func.lower(func.coalesce(BitlyLink.title, BitlyLink.link)).asc(),),
-}
+# ── Sortable columns ─────────────────────────────────────────────────────
+# Each column: (SQL expression, default direction, how empty values sort,
+# optionally True when the shown number runs opposite to the expression).
+# "low" treats an empty value as the earliest one (a never-clicked link has
+# the oldest last click); "last" keeps empty values at the bottom either way.
+def _owner_name():
+    """Who made the link, as the Library shows it: the QRS Helper user for
+    links made here, otherwise Bitly's creator."""
+    owner = (
+        db.session.query(func.coalesce(User.display_name, User.username))
+        .join(QRCode, QRCode.user_id == User.id)
+        .filter(QRCode.bitly_id == BitlyLink.bitly_id)
+        .limit(1)
+        .correlate(BitlyLink)
+        .scalar_subquery()
+    )
+    return func.lower(func.coalesce(owner, BitlyLink.created_by))
+
+
+def _columns():
+    return {
+        "title": (func.lower(func.coalesce(BitlyLink.title, BitlyLink.link)), "asc", "last"),
+        "created": (BitlyLink.bitly_created_at, "desc", "low"),
+        "created_by": (_owner_name(), "asc", "last"),
+        "clicks": (BitlyLink.total_clicks, "desc", "last"),
+        "last_click": (BitlyLink.last_clicked_at, "desc", "low"),
+        # Days since the last click, or since creation for never-clicked
+        # links. Sorted on that date, reversed: more days = an earlier date.
+        "quiet": (func.coalesce(BitlyLink.last_clicked_at, BitlyLink.bitly_created_at), "desc", "last", True),
+    }
+
+
+# Older links and bookmarks used these names
+_LEGACY_SORTS = {"newest": ("created", "desc"), "oldest": ("created", "asc")}
+LIBRARY_SORTS = ("title", "created", "created_by", "clicks", "last_click")
+STALE_SORTS = ("title", "created", "created_by", "clicks", "last_click", "quiet")
+
+
+def _sort_args(allowed, default, default_dir=None):
+    """(column, direction) from ?sort=&dir=, falling back to the default."""
+    columns = _columns()
+    key = request.args.get("sort", default)
+    direction = request.args.get("dir")
+    if key in _LEGACY_SORTS:
+        key, legacy_dir = _LEGACY_SORTS[key]
+        direction = direction or legacy_dir
+    if key not in allowed:
+        key, direction = default, None
+    if direction not in ("asc", "desc"):
+        direction = default_dir if key == default and default_dir else columns[key][1]
+    return key, direction
+
+
+def _order_by(key, direction):
+    expr, _default, empty, *flags = _columns()[key]
+    asc = direction == "asc"
+    if flags and flags[0]:  # the column counts the other way from the date
+        asc = not asc
+    if empty == "low":
+        empty_order = expr.is_(None).desc() if asc else expr.is_(None).asc()
+    else:
+        empty_order = expr.is_(None).asc()
+    return (empty_order, expr.asc() if asc else expr.desc(),
+            BitlyLink.id.asc() if asc else BitlyLink.id.desc())
 
 
 def _now():
@@ -71,9 +128,7 @@ def _last_sync():
 @role_required("user")
 def index():
     q = (request.args.get("q") or "").strip()
-    sort = request.args.get("sort", "clicks")
-    if sort not in SORTS:
-        sort = "clicks"
+    sort, direction = _sort_args(LIBRARY_SORTS, "clicks")
     domain = (request.args.get("domain") or "").strip()
     show_inactive = request.args.get("inactive") == "1"
     only_favorites = request.args.get("favorites") == "1"
@@ -100,7 +155,7 @@ def index():
         query = query.join(Favorite, Favorite.bitly_link_id == BitlyLink.id).filter(
             Favorite.user_id == current_user.id
         )
-    query = query.order_by(*SORTS[sort])
+    query = query.order_by(*_order_by(sort, direction))
 
     page = query.paginate(per_page=PAGE_SIZE, error_out=False)
 
@@ -115,6 +170,7 @@ def index():
         page=page,
         q=q,
         sort=sort,
+        direction=direction,
         domain=domain,
         domains=sorted(domains),
         show_inactive=show_inactive,
@@ -349,25 +405,15 @@ def _is_stale(link):
     return query.filter(BitlyLink.id == link.id).first() is not None
 
 
-STALE_SORTS = {
-    # Never-clicked links first, then the longest-quiet links
-    "last_click": (BitlyLink.last_clicked_at.is_(None).desc(),
-                   BitlyLink.last_clicked_at.asc(), BitlyLink.bitly_created_at.asc()),
-    "oldest": (BitlyLink.bitly_created_at.asc(),),
-    "clicks": (BitlyLink.total_clicks.asc(), BitlyLink.bitly_created_at.asc()),
-}
-
-
 @bp.route("/stale")
 @login_required
 @role_required("user")
 def stale():
-    sort = request.args.get("sort", "last_click")
-    if sort not in STALE_SORTS:
-        sort = "last_click"
+    # Default: the longest-quiet links first, never-clicked ones on top
+    sort, direction = _sort_args(STALE_SORTS, "quiet")
     query, min_age, no_click = _stale_query()
-    page = query.order_by(*STALE_SORTS[sort]).paginate(per_page=PAGE_SIZE,
-                       error_out=False)
+    page = query.order_by(*_order_by(sort, direction)).paginate(
+        per_page=PAGE_SIZE, error_out=False)
     unchecked = BitlyLink.query.filter(
         BitlyLink.is_active.is_(True), BitlyLink.stats_refreshed_at.is_(None)
     ).count()
@@ -375,6 +421,7 @@ def stale():
         "library/stale.html",
         page=page,
         sort=sort,
+        direction=direction,
         min_age=min_age,
         no_click=no_click,
         unchecked=unchecked,
@@ -389,7 +436,7 @@ def stale():
 @role_required("user")
 def stale_csv():
     query, _min_age, _no_click = _stale_query()
-    rows = query.order_by(*STALE_SORTS["last_click"]).all()
+    rows = query.order_by(*_order_by("quiet", "desc")).all()
     owners = _app_owners([l.bitly_id for l in rows])
     buf = io.StringIO()
     writer = csv.writer(buf)

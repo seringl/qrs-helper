@@ -34,3 +34,17 @@
   </ul></nav>
   {% endif %}
 {%- endmacro %}
+
+{# A column header that sorts the table on the server (used where the table
+   is split into pages). Clicking the current column flips the direction;
+   another column starts in its own natural direction. #}
+{% macro sort_th(label, key, sort, direction, endpoint, cls='') -%}
+  {% set args = request.args.to_dict() %}
+  {% set current = key == sort %}
+  {% set _ = args.update({'sort': key}) %}
+  {% set _ = args.pop('page', none) %}
+  {% if current %}{% set _ = args.update({'dir': 'desc' if direction == 'asc' else 'asc'}) %}{% else %}{% set _ = args.pop('dir', none) %}{% endif %}
+  <th class="{{ cls }}"{% if current %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}>
+    <a class="sort-link{{ ' active' if current }}" href="{{ url_for(endpoint, **args) }}" title="Sort by {{ label | lower }}">{{ label }}<span class="sort-arrow" aria-hidden="true">{{ ('▲' if direction == 'asc' else '▼') if current else '↕' }}</span></a>
+  </th>
+{%- endmacro %}

@@ -9,6 +9,7 @@ from flask import (
     request, url_for,
 )
 from flask_login import current_user, login_required
+from sqlalchemy import func
 
 from .. import bcrypt, db
 from ..models import (
@@ -230,6 +231,68 @@ def update_user(user_id):
     db.session.commit()
     flash(f"Updated {user.username}.", "success")
     return redirect(url_for("admin.users"))
+
+
+def _username_locked(user):
+    """Why this account's username can't change here, or None."""
+    if user.username.lower() == entra.breakglass_username():
+        return ("This is the built-in admin account (ADMIN_USERNAME); its "
+                "username is set in .env.")
+    if user.auth_type == "ldap":
+        return ("Directory sign-in finds this account by its directory "
+                "username, so changing it here would split it in two.")
+    return None
+
+
+@bp.route("/users/<int:user_id>/edit", methods=["GET", "POST"])
+@login_required
+@role_required("admin")
+def edit_user(user_id):
+    """Change someone's display name, username or email."""
+    user = db.session.get(User, user_id) or abort(404)
+    locked = _username_locked(user)
+    form = {"username": user.username, "display_name": user.display_name or "",
+            "email": user.email or ""}
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip() for k in form}
+        if locked:
+            form["username"] = user.username
+        error = None
+        if not form["display_name"]:
+            error = "Display name is required."
+        elif len(form["display_name"]) > 120:
+            error = "Display name can be at most 120 characters."
+        elif not form["username"]:
+            error = "Username is required."
+        elif len(form["username"]) > 120 or any(c.isspace() for c in form["username"]):
+            error = "Username can't contain spaces and can be at most 120 characters."
+        elif form["username"].lower() != user.username.lower() and (
+            form["username"].lower() == entra.breakglass_username()
+        ):
+            error = "That username is reserved for the built-in admin account."
+        elif User.query.filter(func.lower(User.username) == form["username"].lower(),
+                               User.id != user.id).first():
+            error = "Another account already has that username."
+        elif form["email"] and (len(form["email"]) > 255
+                                or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", form["email"])):
+            error = "That email address doesn't look right."
+        if error:
+            flash(error, "danger")
+        else:
+            changes = [f"{k}: {getattr(user, k) or ''!r} -> {form[k]!r}"
+                       for k in form if (getattr(user, k) or "") != form[k]]
+            user.username = form["username"]
+            user.display_name = form["display_name"]
+            user.email = form["email"] or None
+            db.session.commit()
+            if changes:
+                current_app.logger.info("Admin %s edited user %s: %s",
+                                        current_user.username, user.id, "; ".join(changes))
+                flash(f"Updated {user.username}.", "success")
+            else:
+                flash("Nothing changed.", "info")
+            return redirect(url_for("admin.users"))
+    return render_template("admin/user_edit.html", user=user, form=form, locked=locked)
 
 
 @bp.route("/users/<int:user_id>/reset-password", methods=["POST"])

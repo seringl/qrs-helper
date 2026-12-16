@@ -14,12 +14,12 @@
   <h2 class="h5">Favorites</h2>
   <p class="text-muted small">Add links from the <a href="{{ url_for('library.index') }}">Library</a> with the ☆ button. Remove them here when you no longer need them.</p>
   <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0">
+    <table class="table table-hover align-middle mb-0" data-sortable>
       <thead><tr><th>Link</th><th class="text-end">Lifetime clicks</th><th>Last click</th><th></th></tr></thead>
       <tbody>
       {% for l in favorites %}
         <tr class="{{ 'text-muted' if not l.is_active }}">
-          <td>
+          <td data-sort="{{ l.title or l.display_link }}">
             <a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ l.title or l.display_link }}</a>
             {% if not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}
             <div class="small">{{ l.display_link }}</div>
@@ -47,13 +47,13 @@
   <h2 class="h5">Links I created</h2>
   <p class="text-muted small">Short links you made in QRS Helper, with lifetime stats from the Library.</p>
   <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0">
+    <table class="table table-hover align-middle mb-0" data-sortable>
       <thead><tr><th></th><th>Link</th><th>Created</th><th class="text-end">Lifetime clicks</th><th>Last click</th></tr></thead>
       <tbody>
       {% for qr, l in created %}
         <tr>
           <td>{% if l %}{{ star(l, favorite_ids, request.path) }}{% endif %}</td>
-          <td>
+          <td data-sort="{{ qr.title }}">
             {% if l %}<a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ qr.title }}</a>
             {% else %}<a href="{{ url_for('create.result', qr_id=qr.id) }}" class="fw-semibold">{{ qr.title }}</a>{% endif %}
             {% if l and not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}

@@ -6,7 +6,7 @@
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('stats.export_csv') }}">Export CSV</a>
 </div>
 <div class="card shadow-sm"><div class="table-responsive">
-  <table class="table table-hover align-middle mb-0">
+  <table class="table table-hover align-middle mb-0" data-sortable>
     <thead><tr>
       <th>Title</th><th>Mode</th>{% if all_users %}<th>User</th>{% endif %}
       <th>Short URL</th><th>Created (UTC)</th><th class="text-end">Clicks</th><th></th>

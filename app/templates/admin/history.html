@@ -4,7 +4,7 @@
 <h1 class="h3 mb-3">Admin</h1>
 {% include "admin/_nav.html" %}
 <div class="card shadow-sm"><div class="table-responsive">
-  <table class="table table-hover align-middle mb-0">
+  <table class="table table-hover align-middle mb-0" data-sortable>
     <thead><tr><th>ID</th><th>Title</th><th>User</th><th>Mode</th><th>Short URL</th><th>Created (UTC)</th><th></th></tr></thead>
     <tbody>
     {% for r in rows %}

@@ -25,7 +25,7 @@
 <div class="card shadow-sm"><div class="card-body">
   <h2 class="h6 text-muted">Recent clicks (latest 500)</h2>
   <div class="table-responsive">
-    <table class="table table-sm table-hover mb-0">
+    <table class="table table-sm table-hover mb-0" data-sortable>
       <thead><tr><th>Time (UTC)</th><th>Country</th><th>City</th><th>Device</th><th>OS</th><th>Browser</th><th>Referrer</th></tr></thead>
       <tbody>
       {% for c in clicks %}

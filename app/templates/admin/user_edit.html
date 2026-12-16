@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Admin — Edit {{ user.username }}{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Admin</h1>
+{% include "admin/_nav.html" %}
+
+<div class="card shadow-sm" style="max-width: 40rem;"><div class="card-body">
+  <h2 class="h5">Edit {{ user.username }}</h2>
+  <p class="text-muted small mb-3">
+    Role, sign-in method and the other settings are on the
+    <a href="{{ url_for('admin.users') }}">Users</a> page.
+  </p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label class="form-label" for="display_name">Display name</label>
+      <input class="form-control" id="display_name" name="display_name" value="{{ form.display_name }}" maxlength="120" required>
+      <div class="form-text">Shown in menus and as the creator of their links.
+        {% if user.auth_type == 'ldap' %}Directory sign-in replaces it with the directory's name each time they sign in.{% endif %}</div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="username">Username</label>
+      <input class="form-control" id="username" name="username" value="{{ form.username }}" maxlength="120"
+             {% if locked %}readonly aria-describedby="username-locked"{% else %}required{% endif %}>
+      {% if locked %}<div class="form-text" id="username-locked">{{ locked }}</div>
+      {% elif user.auth_type == 'entra' %}<div class="form-text">
+        {% if user.entra_oid %}This account is linked to Microsoft by Object ID, so a new username doesn't affect sign-in.
+        {% else %}Not linked yet: it links on first Microsoft sign-in when the username or email equals their Microsoft sign-in name.{% endif %}</div>
+      {% else %}<div class="form-text">What they type to sign in with a password.</div>{% endif %}
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="email">Email <span class="text-muted">(optional)</span></label>
+      <input class="form-control" type="email" id="email" name="email" value="{{ form.email }}" maxlength="255">
+    </div>
+    <button class="btn btn-primary">Save</button>
+    <a class="btn btn-link" href="{{ url_for('admin.users') }}">Cancel</a>
+  </form>
+</div></div>
+{% endblock %}

@@ -106,10 +106,36 @@ Settings (Admin → App Settings): `library_sync_interval_min`,
 `BITLY_LIBRARY_GROUP_GUIDS` (limit to some groups) and
 `BITLY_REQUEST_INTERVAL_SEC` (pause between Bitly calls, default 1.0).
 
+## Database backups
+
+Admin → Backups backs up the SQLite database on a schedule and rotates old
+copies. Backups are gzip-compressed copies made with SQLite's online backup
+API (safe while the app is running), checked with `PRAGMA integrity_check`,
+and written to `instance/backups/` (or `BACKUP_DIR`).
+
+- **Schedule:** a 5-field cron expression plus a time zone, set on the
+  Backups page (default `0 2 * * *`, America/Chicago). The app's own
+  scheduler picks up changes within 5 minutes.
+- **Rotation:** keeps the newest backup from each of the last 7 days, 4 ISO
+  weeks and 6 months (all configurable; set all three to 0 to keep
+  everything). Only files named `qrs-helper-*-{scheduled,manual,cli}.sqlite3.gz`
+  are ever deleted.
+- **On demand:** "Back up now" on the Backups page, or `flask backup-db`.
+- **Host cron instead:** turn scheduled backups off on the Backups page and
+  use `deploy/backup.cron.example`. `flask backup-db --no-rotate` skips the
+  cleanup; `flask rotate-backups` runs only the cleanup.
+- **Restore:** stop the app, `gunzip -c instance/backups/FILE.sqlite3.gz > instance/app.db`,
+  start it again.
+
+Backups live on the same disk as the app, so copy `instance/backups/` off
+the server as well. PostgreSQL installs need `pg_dump` instead; the Backups
+page says so.
+
 ## Updating an existing install
 
 ```bash
-cp -a instance instance.backup-$(date +%Y%m%d)   # database, uploads, certs
+docker compose exec -T app flask backup-db --no-rotate   # database only
+cp -a instance instance.backup-$(date +%Y%m%d)           # database, uploads, certs
 git pull
 docker compose up --build -d
 ```

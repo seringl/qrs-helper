@@ -258,6 +258,21 @@
       This normally runs once a day. You'll be asked to confirm because deletion can't be
       undone.</p>
     </div></div>
+
+    <div class="card shadow-sm mt-4" id="backups"><div class="card-body">
+      <h2 class="h5">Database backups</h2>
+      <p>Admin &rarr; Backups backs up the database on a schedule (2:00 AM Central every
+      day by default) and keeps a rolling set of copies: the newest from each of the last
+      7 days, 4 weeks and 6 months. Each backup is a compressed copy of the database,
+      checked before it's kept, saved under <code>instance/backups/</code>.</p>
+      <p><strong>Back up now</strong> makes one on demand, which is worth doing before an
+      update. Each backup can be downloaded from the list. The schedule is a cron
+      expression and the retention counts are on the same page; changes apply within
+      5 minutes, with no restart.</p>
+      <p class="mb-0">To use the server's crontab instead, turn scheduled backups off and run
+      <code>docker compose exec -T app flask backup-db</code> from cron. The Backups page
+      also has the restore steps.</p>
+    </div></div>
   </div>
 
 </div>

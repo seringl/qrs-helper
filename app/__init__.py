@@ -169,6 +169,37 @@ def create_app():
         """Reset the admin password and reprint it (recovery if it was missed)."""
         reset_admin_password(app)
 
+    import click
+
+    @app.cli.command("backup-db")
+    @click.option("--no-rotate", is_flag=True, help="Make the backup but delete nothing.")
+    def backup_db_command(no_rotate):
+        """Back up the SQLite database to instance/backups/, then rotate old
+        backups by the Backups settings. For host cron:
+        docker compose exec -T app flask backup-db"""
+        from .services.backup import BackupError, create_backup, human_size, record_result, rotate_backups
+
+        try:
+            made = create_backup(app, kind="cli")
+        except BackupError as exc:
+            record_result(app, f"FAILED {exc}")
+            raise click.ClickException(str(exc))
+        deleted = [] if no_rotate else rotate_backups(app)
+        record_result(app, f"OK {made.name} ({human_size(made.size)}); removed {len(deleted)} old backup(s).")
+        click.echo(f"Backup written: {made.path} ({human_size(made.size)})")
+        for name in deleted:
+            click.echo(f"Removed old backup: {name}")
+
+    @app.cli.command("rotate-backups")
+    def rotate_backups_command():
+        """Delete old backups by the Backups retention settings."""
+        from .services.backup import rotate_backups
+
+        deleted = rotate_backups(app)
+        for name in deleted:
+            click.echo(f"Removed old backup: {name}")
+        click.echo(f"{len(deleted)} old backup(s) removed.")
+
     # §12.4 background scheduler (analytics harvest + retention cleanup)
     _maybe_start_scheduler(app)
 
@@ -186,7 +217,9 @@ def _maybe_start_scheduler(app):
     # Don't start the scheduler for one-off CLI commands (init-app, db, shell).
     import sys
 
-    if any(a in sys.argv for a in ("init-app", "db", "shell")):
+    if any(a in sys.argv for a in (
+        "init-app", "db", "shell", "backup-db", "rotate-backups", "reset-admin-password",
+    )):
         return
 
     # Gunicorn runs several worker processes and each one calls create_app().
@@ -225,6 +258,15 @@ def _maybe_start_scheduler(app):
         sync_library, "interval", minutes=library_interval, args=[app],
         id="library_sync", max_instances=1, coalesce=True,
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3),
+    )
+    # Database backups: the cron schedule lives in settings, so a small job
+    # re-reads it every 5 minutes and adds, moves or removes the backup job.
+    from .services.backup import sync_backup_job
+
+    scheduler.add_job(
+        sync_backup_job, "interval", minutes=5, args=[app, scheduler],
+        id="backup_schedule_sync", max_instances=1, coalesce=True,
+        next_run_time=datetime.now(timezone.utc) + timedelta(seconds=30),
     )
     scheduler.start()
     app.extensions["scheduler"] = scheduler

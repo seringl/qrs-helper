@@ -1,37 +1,77 @@
 {% extends "base.html" %}
 {% block title %}{{ 'All History' if all_users else 'My History' }}{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
+{% set may_delete = (not all_users and current_user.role_at_least('user')) or current_user.role_at_least('comms') %}
+<div class="d-flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
   <h1 class="h3 mb-0">{{ 'All History' if all_users else 'My History' }}</h1>
-  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('stats.export_csv') }}">Export CSV</a>
+  <div class="d-flex gap-2">
+    {% if may_delete and rows %}
+    <button class="btn btn-outline-danger btn-sm" form="history-select" id="delete-selected" disabled>Delete selected…</button>
+    {% endif %}
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('stats.export_csv') }}">Export CSV</a>
+  </div>
 </div>
+{% if may_delete %}
+<form id="history-select" method="get" action="{{ url_for('history.delete') }}">
+  <input type="hidden" name="back" value="{{ 'all' if all_users else 'mine' }}">
+</form>
+{% endif %}
 <div class="card shadow-sm"><div class="table-responsive">
   <table class="table table-hover align-middle mb-0" data-sortable>
     <thead><tr>
+      {% if may_delete %}<th style="width: 2.5rem"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Select all"></th>{% endif %}
       <th>Title</th><th>Mode</th>{% if all_users %}<th>User</th>{% endif %}
-      <th>Short URL</th><th>Created (UTC)</th><th class="text-end">Clicks</th><th></th>
+      <th>Short URL</th><th>Created (UTC)</th><th class="text-end">Clicks</th><th data-nosort></th>
     </tr></thead>
     <tbody>
     {% for r, clicks in rows %}
       <tr>
+        {% if may_delete %}<td><input class="form-check-input row-pick" type="checkbox" name="ids" value="{{ r.id }}" form="history-select" aria-label="Select {{ r.title }}"></td>{% endif %}
         <td><a href="{{ url_for('create.result', qr_id=r.id) }}">{{ r.title }}</a></td>
         <td><span class="badge text-bg-secondary">{{ r.generation_mode.replace('_', ' ') }}</span></td>
-        {% if all_users %}<td>{{ r.user.username }}</td>{% endif %}
+        {% if all_users %}<td>{{ r.user.label }}</td>{% endif %}
         <td>{{ r.short_url or '—' }}</td>
-        <td>{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td data-sort="{{ r.created_at.isoformat() }}">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
         <td class="text-end">
           {% if r.bitly_id %}<a href="{{ url_for('stats.link_detail', qr_id=r.id) }}">{{ clicks }}</a>{% else %}—{% endif %}
         </td>
-        <td class="text-end">
+        <td class="text-end text-nowrap">
           {% if r.zip_path %}
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('create.files', qr_id=r.id, kind='zip') }}">ZIP</a>
+          {% endif %}
+          {% if may_delete %}
+          <a class="btn btn-sm btn-outline-danger" href="{{ url_for('history.delete', ids=r.id, back='all' if all_users else 'mine') }}">Delete</a>
           {% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="{{ 7 if all_users else 6 }}" class="text-center text-muted py-4">Nothing here yet.</td></tr>
+      <tr><td colspan="{{ (7 if all_users else 6) + (1 if may_delete else 0) }}" class="text-center text-muted py-4">Nothing here yet.</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var all = document.getElementById("select-all");
+  var btn = document.getElementById("delete-selected");
+  if (!all || !btn) return;
+  function picks() { return document.querySelectorAll(".row-pick"); }
+  function refresh() {
+    var n = Array.prototype.filter.call(picks(), function (c) { return c.checked; }).length;
+    btn.disabled = n === 0;
+    btn.textContent = n ? "Delete " + n + " selected…" : "Delete selected…";
+    all.checked = n > 0 && n === picks().length;
+    all.indeterminate = n > 0 && n < picks().length;
+  }
+  all.addEventListener("change", function () {
+    Array.prototype.forEach.call(picks(), function (c) { c.checked = all.checked; });
+    refresh();
+  });
+  Array.prototype.forEach.call(picks(), function (c) { c.addEventListener("change", refresh); });
+  refresh();
+})();
+</script>
 {% endblock %}

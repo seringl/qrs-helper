@@ -10,8 +10,29 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 
-ROLES = ("no_access", "user", "reporter", "admin")
+# Each role can do everything the roles before it can.
+ROLES = ("no_access", "user", "reporter", "comms", "admin")
 ROLE_ORDER = {r: i for i, r in enumerate(ROLES)}
+
+ROLE_LABELS = {
+    "no_access": "No access",
+    "user": "User",
+    "reporter": "Reporter",
+    "comms": "Communications",
+    "admin": "Admin",
+}
+
+# What each role adds on top of the one before it (Users page, Help page)
+ROLE_SUMMARIES = {
+    "no_access": "Can sign in but sees nothing until someone grants a role.",
+    "user": "Create QR codes, cards and short links; browse the Library and Analytics; "
+            "keep favorites; see and delete their own history.",
+    "reporter": "Adds All History (read-only) and the CSV export.",
+    "comms": "For the communications or public information team. Adds logos, card "
+             "templates, QR design and Library settings (stale-link limits and the "
+             "default retired address), and can delete anyone's history items.",
+    "admin": "Everything, including users, Bitly domains, sign-in and App Settings.",
+}
 
 
 class User(db.Model, UserMixin):

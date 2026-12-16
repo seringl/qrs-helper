@@ -1,24 +1,45 @@
 {% extends "base.html" %}
-{% block title %}Stats{% endblock %}
+{% from "library/_macros.html" import star, sync_note, pager, sort_th with context %}
+{% block title %}Analytics{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h3 mb-0">Analytics
-    {% if scope_all %}<span class="badge text-bg-info">all users</span>
-    {% elif scope_me %}<span class="badge text-bg-secondary">my data</span>{% endif %}
-  </h1>
+{% set labels = {'all': 'All links', 'mine': 'Made by me', 'favorites': 'My favorites'} %}
+<div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+  <div>
+    <h1 class="h3 mb-0">Analytics</h1>
+    <div>{{ "{:,}".format(data.count) }} link{{ 's' if data.count != 1 }} · {{ "{:,}".format(data.lifetime) }} lifetime clicks · {{ "{:,}".format(data.last_30) }} in the last 30 days · {{ sync_note(last_sync) }}</div>
+  </div>
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('stats.export_csv') }}">Export CSV</a>
 </div>
+
+<form class="card shadow-sm mb-4" method="get"><div class="card-body d-flex flex-wrap gap-3 align-items-end">
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <input type="hidden" name="dir" value="{{ direction }}">
+  <div>
+    <div class="form-label small mb-1">Show</div>
+    <div class="btn-group" role="group" aria-label="Which links">
+      {% for key in ['all', 'mine', 'favorites'] %}
+      <input type="radio" class="btn-check" name="show" id="show-{{ key }}" value="{{ key }}" {% if show == key %}checked{% endif %} onchange="this.form.submit()">
+      <label class="btn btn-outline-primary btn-sm" for="show-{{ key }}">{{ labels[key] }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="flex-grow-1" style="max-width: 28rem">
+    <label class="form-label small mb-1" for="q">Search</label>
+    <input class="form-control form-control-sm" id="q" name="q" value="{{ q }}" placeholder="Title, URL or back-half">
+  </div>
+  <button class="btn btn-primary btn-sm">Apply</button>
+</div></form>
 
 <div class="row g-4 mb-4">
   <div class="col-md-8">
     <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Clicks — last 30 days ({{ total_clicks }} total all-time)</h2>
+      <h2 class="h6 text-muted">Clicks per day, last 30 days</h2>
       <canvas id="trend"></canvas>
     </div></div>
   </div>
   <div class="col-md-4">
     <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Devices</h2>
+      <h2 class="h6 text-muted">Devices <span class="fw-normal small">(links made in QRS Helper)</span></h2>
       <canvas id="devices"></canvas>
     </div></div>
   </div>
@@ -26,19 +47,19 @@
 <div class="row g-4 mb-4">
   <div class="col-md-6">
     <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Countries</h2>
+      <h2 class="h6 text-muted">Countries <span class="fw-normal small">(links made in QRS Helper)</span></h2>
       <canvas id="countries"></canvas>
     </div></div>
   </div>
   <div class="col-md-6">
     <div class="card shadow-sm h-100"><div class="card-body">
-      <h2 class="h6 text-muted">Referrers</h2>
+      <h2 class="h6 text-muted">Referrers <span class="fw-normal small">(links made in QRS Helper)</span></h2>
       <table class="table table-sm mb-0">
         <tbody>
         {% for name, count in data.referrers %}
           <tr><td>{{ name }}</td><td class="text-end">{{ count }}</td></tr>
         {% else %}
-          <tr><td class="text-muted">No click data harvested yet.</td></tr>
+          <tr><td class="text-muted">No device or referrer details for these links yet. Bitly gives them only for links made here.</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -46,26 +67,39 @@
   </div>
 </div>
 
-<div class="card shadow-sm"><div class="card-body">
-  <h2 class="h6 text-muted">Links — drill down</h2>
-  <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0" data-sortable>
-      <thead><tr><th>Title</th><th>Short URL</th><th>Created</th><th></th></tr></thead>
-      <tbody>
-      {% for l in links %}
-        <tr>
-          <td>{{ l.title }}</td>
-          <td>{{ l.short_url }}</td>
-          <td>{{ l.created_at.strftime('%Y-%m-%d') }}</td>
-          <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('stats.link_detail', qr_id=l.id) }}">Details</a></td>
-        </tr>
-      {% else %}
-        <tr><td colspan="4" class="text-muted text-center py-3">No tracked links yet.</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+<div class="card shadow-sm"><div class="table-responsive">
+  <table class="table table-hover align-middle mb-0">
+    <thead><tr>
+      <th><span class="visually-hidden">Favorite</span></th>
+      {{ sort_th('Link', 'title', sort, direction, 'stats.index') }}
+      {{ sort_th('Created', 'created', sort, direction, 'stats.index') }}
+      {{ sort_th('Created by', 'created_by', sort, direction, 'stats.index') }}
+      {{ sort_th('Lifetime clicks', 'clicks', sort, direction, 'stats.index', 'text-end') }}
+      {{ sort_th('Last click', 'last_click', sort, direction, 'stats.index') }}
+    </tr></thead>
+    <tbody>
+    {% for l in page.items %}
+      {% set owner = app_owners.get(l.bitly_id) %}
+      <tr>
+        <td>{{ star(l, favorite_ids, request.full_path) }}</td>
+        <td style="max-width: 28rem;">
+          <a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ l.title or l.display_link }}</a>
+          <div class="small">{{ l.display_link }}</div>
+        </td>
+        <td class="text-nowrap">{{ l.bitly_created_at.strftime('%Y-%m-%d') if l.bitly_created_at else '—' }}</td>
+        <td class="small">{% if owner %}{{ owner.label }} <span class="text-muted">(QRS Helper)</span>{% else %}{{ l.created_by or '—' }}{% endif %}</td>
+        <td class="text-end">{% if l.stats_refreshed_at %}{{ "{:,}".format(l.total_clicks) }}{% else %}<span class="text-muted small">pending</span>{% endif %}</td>
+        <td class="text-nowrap">{{ l.last_clicked_at.strftime('%Y-%m-%d') if l.last_clicked_at else ('never' if l.stats_refreshed_at else '—') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="text-center text-muted py-4">
+        {% if q %}No links match.{% elif show == 'mine' %}You haven't made any links in QRS Helper yet.{% elif show == 'favorites' %}You have no favorites yet. Add them with the star.{% else %}No links yet. They appear after the first Library sync with Bitly.{% endif %}
+      </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </div></div>
+{{ pager(page, 'stats.index') }}
 {% endblock %}
 
 {% block scripts %}

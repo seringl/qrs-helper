@@ -1,5 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Admin — Users{% endblock %}
+{% block title %}Admin — Users<div class="card shadow-sm mt-4"><div class="card-body">
+  <h2 class="h5">What each role can do</h2>
+  <p class="text-muted mb-2">Each role can do everything the one above it can.</p>
+  <dl class="row mb-0">
+    {% for r in roles %}
+    <dt class="col-sm-3">{{ role_labels[r] }}</dt>
+    <dd class="col-sm-9">{{ role_summaries[r] }}</dd>
+    {% endfor %}
+  </dl>
+</div></div>
+{% endblock %}
 {% block content %}
 <h1 class="h3 mb-3">Admin</h1>
 {% include "admin/_nav.html" %}
@@ -23,7 +33,7 @@
     <div class="col-md-2">
       <label class="form-label" for="nu-role">Role</label>
       <select class="form-select" id="nu-role" name="role">
-        {% for r in roles %}<option value="{{ r }}" {% if r == 'user' %}selected{% endif %}>{{ r }}</option>{% endfor %}
+        {% for r in roles %}<option value="{{ r }}" {% if r == 'user' %}selected{% endif %}>{{ role_labels[r] }}</option>{% endfor %}
       </select>
     </div>
     <div class="col-md-1">
@@ -78,7 +88,7 @@
       </td>
       <td data-sort="{{ roles.index(u.role) if u.role in roles else 0 }}">
         <select class="form-select form-select-sm" name="role" form="{{ fid }}" aria-label="Role for {{ u.username }}">
-          {% for r in roles %}<option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ r }}</option>{% endfor %}
+          {% for r in roles %}<option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ role_labels[r] }}</option>{% endfor %}
         </select>
       </td>
       <td class="text-center" data-sort="{{ 1 if u.can_custom_backhalves else 0 }}"><input class="form-check-input" type="checkbox" name="can_custom_backhalves" form="{{ fid }}" aria-label="Custom back-halves for {{ u.username }}" {% if u.can_custom_backhalves %}checked{% endif %}></td>

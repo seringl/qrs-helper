@@ -31,7 +31,7 @@
           <input class="form-control" type="url" id="retired-url" name="retired_url"
                  value="{{ retired_link_url }}" placeholder="https://" required maxlength="2048">
           <div class="form-text">The short link and any printed QR codes will send people here from now on.
-            {% if not retired_link_url %}{% if current_user.role_at_least('admin') %}Set a default in <a href="{{ url_for('admin.settings') }}">App Settings</a>.{% else %}An admin can set a default in App Settings.{% endif %}{% endif %}</div>
+            {% if not retired_link_url %}{% if current_user.role_at_least('comms') %}Set a default in <a href="{{ url_for('admin.library_settings') }}">Library Settings</a>.{% else %}Communications or an admin can set a default in Library Settings.{% endif %}{% endif %}</div>
         </div>
         <ul class="small">
           <li>It now points to <span class="text-break">{{ link.long_url }}</span>.</li>

@@ -27,7 +27,7 @@ from ..models import (
     BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting,
     get_setting_int,
 )
-from ..services import bitly
+from ..services import bitly, retire
 from ..utils import is_http_url, role_required
 
 bp = Blueprint("library", __name__)
@@ -302,32 +302,11 @@ def delete(link_id):
         flash("Enter the retired address as a full https:// link. Nothing changed.", "warning")
         return back
 
-    original = link.long_url
-    if (original or "").rstrip("/") != retired_url.rstrip("/"):
-        try:
-            bitly.redirect_bitlink(link.bitly_id, retired_url)
-        except bitly.BitlyError as exc:
-            current_app.logger.warning("Library retire of %s failed: %s", link.bitly_id, exc)
-            flash(f"Bitly didn't redirect {link.display_link}, so nothing changed and it "
-                  f"wasn't archived. {exc}", "danger")
-            return back
-        link.retired_from_url = original
-        link.long_url = retired_url
-        db.session.commit()
-
     try:
-        bitly.archive_bitlink(link.bitly_id)
-    except bitly.BitlyError as exc:
-        current_app.logger.warning("Library archive of %s failed: %s", link.bitly_id, exc)
-        flash(f"{link.display_link} now points to {retired_url}, but Bitly didn't archive "
-              f"it, so it's still in the Library. Try Delete again. {exc}", "danger")
+        retire.retire_and_archive(link.bitly_id, retired_url, current_user.id)
+    except retire.RetireError as exc:
+        flash(str(exc), "danger")
         return back
-    link.is_active = False
-    link.removed_at = _now()
-    link.removed_by_id = current_user.id
-    db.session.commit()
-    current_app.logger.info("Library: %s retired to %s and archived by user %s",
-                            link.bitly_id, retired_url, current_user.id)
     flash(f"Deleted {link.display_link} from the Library. It now points to {retired_url} "
           "and is archived in Bitly.", "success")
     return redirect(url_for("library.stale"))

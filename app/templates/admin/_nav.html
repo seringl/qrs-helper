@@ -1,11 +1,13 @@
+{# Tabs follow the signed-in role: Communications sees its own pages only #}
+{% set tabs = [
+  ('admin.users', 'Users', 'admin'), ('admin.logos', 'Logos', 'comms'),
+  ('admin.templates', 'Card Templates', 'comms'), ('admin.domains', 'Bitly Domains', 'admin'),
+  ('admin.qr_design', 'QR Design', 'comms'), ('admin.library_settings', 'Library Settings', 'comms'),
+  ('admin.settings', 'App Settings', 'admin'), ('history.all_history', 'All History', 'reporter')] %}
 <ul class="nav nav-tabs mb-4">
-  {% for endpoint, label in [
-    ('admin.users', 'Users'), ('admin.logos', 'Logos'),
-    ('admin.templates', 'Card Templates'), ('admin.domains', 'Bitly Domains'),
-    ('admin.qr_design', 'QR Design'), ('admin.settings', 'App Settings'),
-    ('admin.history', 'All History')] %}
+  {% for endpoint, label, needs in tabs if current_user.role_at_least(needs) %}
   <li class="nav-item">
-    <a class="nav-link {% if request.endpoint == endpoint or (endpoint == 'admin.templates' and request.endpoint == 'admin.edit_template') %}active{% endif %}"
+    <a class="nav-link {% if request.endpoint == endpoint or (endpoint == 'admin.templates' and request.endpoint == 'admin.edit_template') or (endpoint == 'admin.users' and request.endpoint == 'admin.edit_user') %}active{% endif %}"
        href="{{ url_for(endpoint) }}">{{ label }}</a>
   </li>
   {% endfor %}

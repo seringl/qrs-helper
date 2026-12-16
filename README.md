@@ -131,6 +131,26 @@ Backups live on the same disk as the app, so copy `instance/backups/` off
 the server as well. PostgreSQL installs need `pg_dump` instead; the Backups
 page says so.
 
+## Sign in with Microsoft (Entra ID)
+
+Optional OpenID Connect sign-in (authorization code flow with PKCE; the ID
+token's signature, issuer, audience, tenant, expiry and nonce are checked).
+Turn it on by setting `PUBLIC_BASE_URL`, `ENTRA_TENANT_ID`,
+`ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET` in `.env` (see `.env.example`),
+registering `PUBLIC_BASE_URL/auth/callback` as a Web redirect URI on a
+single-tenant app registration, and setting **Entra link domains** in
+Admin → App Settings. Help → Admin has the step-by-step.
+
+- New people get an account with the **Entra default role** (`no_access`
+  by default) for an admin to promote; set **Entra auto create** to false
+  to admit only accounts an admin added.
+- Accounts link by Entra object ID. An existing account set to "Microsoft"
+  on the Users page links by sign-in name on first sign-in; one that
+  already has access needs its Object ID pasted first.
+- The `ADMIN_USERNAME` account never links and always keeps its password.
+  **Allow password sign-in** = false turns off every other local password.
+- LDAP/AD directory sign-in still works alongside it.
+
 ## Updating an existing install
 
 ```bash

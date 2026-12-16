@@ -15,6 +15,7 @@ from ..models import (
     ROLES, BitlyDomain, CardTemplate, Logo, QRCode, User,
     SETTING_DEFAULTS, SETTING_DESCRIPTIONS, get_setting, set_setting,
 )
+from ..services import entra
 from ..services.analytics_harvester import cleanup_retention, harvest_all
 from ..services.qr_monkey import DEFAULT_QR_STYLE
 from ..services.setup_service import _dinopass_password
@@ -136,10 +137,29 @@ def create_user():
     role = request.form.get("role", "user")
     if role not in ROLES:
         role = "user"
+    method = request.form.get("auth_type", "local")
+    oid_raw = request.form.get("entra_oid", "").strip()
+    oid = entra.clean_oid(oid_raw)
     if not username or not display_name:
         flash("Username and display name are required.", "danger")
     elif User.query.filter_by(username=username).first():
         flash("That username is already taken.", "danger")
+    elif method == "entra" and username.lower() == entra.breakglass_username():
+        flash("The built-in admin account keeps its password; it can't use Microsoft sign-in.", "danger")
+    elif method == "entra" and oid_raw and not oid:
+        flash("The Entra Object ID must be a GUID (copy it from the user's page in Entra).", "danger")
+    elif method == "entra" and oid and User.query.filter_by(entra_oid=oid).first():
+        flash("Another account already has that Entra Object ID.", "danger")
+    elif method == "entra":
+        db.session.add(User(
+            username=username, display_name=display_name, email=email,
+            auth_type="entra", role=role, entra_oid=oid,
+            can_custom_backhalves=request.form.get("can_custom_backhalves") == "on",
+        ))
+        db.session.commit()
+        flash(f"User {username} created with role '{role}' for Sign in with Microsoft"
+              + ("." if oid else ". They link on first sign-in by their sign-in name"
+                 " (or paste their Entra Object ID to link them now)."), "success")
     else:
         password = _dinopass_password()
         db.session.add(
@@ -179,6 +199,34 @@ def update_user(user_id):
         user.is_active = request.form.get("is_active") == "on"
     expiry = request.form.get("session_expiry_days", "").strip()
     user.session_expiry_days = int(expiry) if expiry.isdigit() else None
+
+    # Sign-in method and Entra Object ID
+    method = request.form.get("auth_type", user.auth_type)
+    allowed = {"local", "entra"} | ({"ldap"} if user.auth_type == "ldap" else set())
+    if "entra_oid" in request.form:
+        raw = request.form.get("entra_oid", "").strip()
+        oid = entra.clean_oid(raw)
+        if raw and not oid:
+            db.session.rollback()
+            flash("The Entra Object ID must be a GUID (copy it from the user's page in Entra). "
+                  "Nothing was changed.", "danger")
+            return redirect(url_for("admin.users"))
+        other = User.query.filter(User.entra_oid == oid, User.id != user.id).first() if oid else None
+        if other:
+            db.session.rollback()
+            flash(f"{other.username} already has that Entra Object ID. Nothing was changed.", "danger")
+            return redirect(url_for("admin.users"))
+        user.entra_oid = oid
+    if method in allowed and method != user.auth_type:
+        if method == "entra" and user.username.lower() == entra.breakglass_username():
+            db.session.rollback()
+            flash("The built-in admin account keeps its password; it can't use Microsoft sign-in. "
+                  "Nothing was changed.", "danger")
+            return redirect(url_for("admin.users"))
+        user.auth_type = method
+        if method == "local" and not user.password_hash:
+            flash(f"{user.username} now signs in with a password. Use Reset PW to give them one.",
+                  "warning")
     db.session.commit()
     flash(f"Updated {user.username}.", "success")
     return redirect(url_for("admin.users"))
@@ -410,6 +458,10 @@ def settings():
         for key in SETTING_DEFAULTS:
             if key in request.form:
                 value = request.form[key].strip()
+                if key == "entra_default_role" and value not in entra.NEW_USER_ROLES:
+                    flash("Entra default role must be no_access, user or reporter; "
+                          "that setting wasn't changed.", "danger")
+                    continue
                 if key == "retired_link_url" and value and not is_http_url(value):
                     flash("Retired link URL must be a full http:// or https:// address; "
                           "that setting wasn't changed.", "danger")
@@ -420,7 +472,9 @@ def settings():
     # Backup settings live on the Backups tab, where they're validated.
     values = {k: get_setting(k) for k in SETTING_DEFAULTS if not k.startswith("backup_")}
     return render_template(
-        "admin/settings.html", values=values, descriptions=SETTING_DESCRIPTIONS
+        "admin/settings.html", values=values, descriptions=SETTING_DESCRIPTIONS,
+        entra_on=entra.is_enabled(), entra_missing=entra.config_problem(),
+        entra_redirect=entra.redirect_uri() if entra._base_url() else None,
     )
 
 

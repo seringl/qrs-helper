@@ -22,7 +22,11 @@ class User(db.Model, UserMixin):
     email = db.Column(db.String(255))
     display_name = db.Column(db.String(120))
     password_hash = db.Column(db.String(255), nullable=True)  # NULL for LDAP users
-    auth_type = db.Column(db.String(10), nullable=False, default="local")
+    auth_type = db.Column(db.String(10), nullable=False, default="local")  # local | ldap | entra
+    # Entra object ID (oid), saved on the first Sign in with Microsoft or
+    # pasted by an admin; later sign-ins match on it, so a changed email or
+    # name doesn't matter. One account per Microsoft identity.
+    entra_oid = db.Column(db.String(64), unique=True)
     role = db.Column(db.String(20), nullable=False, default="no_access")
     can_custom_backhalves = db.Column(db.Boolean, nullable=False, default=False)
     default_logo_id = db.Column(db.Integer, db.ForeignKey("logos.id"), nullable=True)
@@ -308,6 +312,11 @@ SETTING_DEFAULTS = {
     "backup_keep_daily": "7",
     "backup_keep_weekly": "4",
     "backup_keep_monthly": "6",
+    "allow_password_signin": "true",
+    "entra_link_domains": "",
+    "entra_auto_create": "true",
+    "entra_default_role": "no_access",
+    "entra_require_oid": "true",
 }
 
 SETTING_DESCRIPTIONS = {
@@ -330,6 +339,11 @@ SETTING_DESCRIPTIONS = {
     "backup_keep_daily": "Keep the newest backup from each of this many days.",
     "backup_keep_weekly": "Also keep the newest backup from each of this many weeks.",
     "backup_keep_monthly": "Also keep the newest backup from each of this many months. Set all three to 0 to keep every backup.",
+    "allow_password_signin": "Once Sign in with Microsoft is set up, false turns off local password sign-in for everyone except the ADMIN_USERNAME account, which keeps its password as a way in (true/false).",
+    "entra_link_domains": "Sign-in domains for Sign in with Microsoft, comma-separated (e.g. example.org). Only these Microsoft accounts can link to an existing account or get a new one. Empty = no one can until set.",
+    "entra_auto_create": "Make an account on someone's first Sign in with Microsoft when none matches (true/false). False = an admin adds them first.",
+    "entra_default_role": "Role for accounts made on a first Microsoft sign-in: no_access, user or reporter. no_access waits for an admin to grant access.",
+    "entra_require_oid": "Existing accounts with a role above no_access (or custom back-halves) link to Microsoft only after an admin pastes their Entra Object ID on the Users page (true/false). Keeps a reassigned sign-in name from inheriting access.",
 }
 
 

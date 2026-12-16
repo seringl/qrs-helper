@@ -70,12 +70,12 @@ class FakeBitly:
                        {"guid": "G2", "name": "Parks", "is_active": True}]
         self.links = {
             "G1": [
-                {"id": "pcola.co/busy", "link": "https://pcola.co/busy",
+                {"id": "go.example.org/busy", "link": "https://go.example.org/busy",
                  "long_url": "https://example.org/busy", "title": "Busy page",
                  "created_at": _bitly_ts(now - timedelta(days=400)),
                  "created_by": "cityweb", "archived": False, "tags": ["events"],
-                 "custom_bitlinks": ["https://pcola.co/events"]},
-                {"id": "pcola.co/quiet", "link": "https://pcola.co/quiet",
+                 "custom_bitlinks": ["https://go.example.org/events"]},
+                {"id": "go.example.org/quiet", "link": "https://go.example.org/quiet",
                  "long_url": "https://example.org/quiet", "title": "Quiet page",
                  "created_at": _bitly_ts(now - timedelta(days=300)),
                  "created_by": "cityweb", "archived": False, "tags": [],
@@ -91,13 +91,13 @@ class FakeBitly:
         }
         today = now.date()
         self.daily = {
-            "pcola.co/busy": [(today - timedelta(days=2), 5),
+            "go.example.org/busy": [(today - timedelta(days=2), 5),
                               (today - timedelta(days=200), 40)],
-            "pcola.co/quiet": [(today - timedelta(days=250), 3)],
+            "go.example.org/quiet": [(today - timedelta(days=250), 3)],
             "bit.ly/parks": [],
         }
         # Lifetime totals can exceed the daily history Bitly returns.
-        self.totals = {"pcola.co/busy": 120, "pcola.co/quiet": 3, "bit.ly/parks": 0}
+        self.totals = {"go.example.org/busy": 120, "go.example.org/quiet": 3, "bit.ly/parks": 0}
         self.calls = {"summary": 0, "daily": 0}
         self.rate_limit_after = None
 
@@ -132,9 +132,9 @@ def test_sync_imports_all_groups_with_lifetime_stats(app, monkeypatch):
     assert summary["imported"] == 3 and summary["new"] == 3
     assert summary["refreshed"] == 3
     with app.app_context():
-        busy = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one()
+        busy = BitlyLink.query.filter_by(bitly_id="go.example.org/busy").one()
         assert busy.total_clicks == 120               # summary total, not history sum
-        assert busy.display_link == "https://pcola.co/events"
+        assert busy.display_link == "https://go.example.org/events"
         assert busy.last_clicked_at.date() == _now().date() - timedelta(days=2)
         assert busy.tags == ["events"]
         parks = BitlyLink.query.filter_by(bitly_id="bit.ly/parks").one()
@@ -150,13 +150,13 @@ def test_unchanged_links_cost_one_call(app, monkeypatch):
     fake = FakeBitly().install(monkeypatch)
     sync_library(app)
     fake.calls = {"summary": 0, "daily": 0}
-    fake.totals["pcola.co/quiet"] = 4               # one new click
-    fake.daily["pcola.co/quiet"].append((_now().date(), 1))
+    fake.totals["go.example.org/quiet"] = 4               # one new click
+    fake.daily["go.example.org/quiet"].append((_now().date(), 1))
     sync_library(app)
     assert fake.calls["summary"] == 3
     assert fake.calls["daily"] == 1                  # only the changed link
     with app.app_context():
-        quiet = BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one()
+        quiet = BitlyLink.query.filter_by(bitly_id="go.example.org/quiet").one()
         assert quiet.total_clicks == 4
         assert quiet.last_clicked_at.date() == _now().date()
 
@@ -217,7 +217,7 @@ def test_library_pages_visible_to_any_user(app, client, monkeypatch):
 
     from app.models import BitlyLink
     with app.app_context():
-        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+        busy_id = BitlyLink.query.filter_by(bitly_id="go.example.org/busy").one().id
     detail = client.get(f"/library/{busy_id}")
     assert detail.status_code == 200
     assert b"120" in detail.data                       # lifetime total
@@ -238,7 +238,7 @@ def test_detail_charts_cover_whole_life_and_load_zoom(app, client, monkeypatch):
 
     from app.models import BitlyLink
     with app.app_context():
-        busy = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one()
+        busy = BitlyLink.query.filter_by(bitly_id="go.example.org/busy").one()
         busy_id, created = busy.id, busy.bitly_created_at.date()
     html = client.get(f"/library/{busy_id}").get_data(as_text=True)
     assert "vendor/chartjs-plugin-zoom.min.js" in html
@@ -250,7 +250,7 @@ def test_detail_charts_cover_whole_life_and_load_zoom(app, client, monkeypatch):
     assert labels[0] == created.isoformat()
     assert labels[-1] == _now().date().isoformat()
     assert len(labels) == len(values) == (_now().date() - created).days + 1
-    assert sum(values) == sum(c for _, c in fake.daily["pcola.co/busy"]) == 45
+    assert sum(values) == sum(c for _, c in fake.daily["go.example.org/busy"]) == 45
     assert sum(chart["monthly_values"]) == 45
     assert 0 in values                                  # gaps are filled with zeros
 
@@ -270,11 +270,11 @@ def test_favorites_add_remove_and_my_links(app, client, monkeypatch):
     with app.app_context():
         db.session.add(QRCode(user_id=uid, generation_mode="shortlink_only",
                               title="Carol's quiet link", long_url="https://example.org/quiet",
-                              short_url="https://pcola.co/quiet", bitly_id="pcola.co/quiet"))
+                              short_url="https://go.example.org/quiet", bitly_id="go.example.org/quiet"))
         db.session.commit()
     sync_library(app)
     with app.app_context():
-        busy_id = BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id
+        busy_id = BitlyLink.query.filter_by(bitly_id="go.example.org/busy").one().id
 
     resp = client.post(f"/library/{busy_id}/favorite", data={"action": "add", "next": "/library/"})
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/library/")
@@ -323,7 +323,7 @@ def test_stale_links_default_thresholds(app, client, monkeypatch):
     assert b"Busy page" not in page.data
     assert b"Parks" not in page.data
     csv_body = client.get("/library/stale.csv").data.decode()
-    assert "https://pcola.co/quiet" in csv_body and "pcola.co/busy" not in csv_body
+    assert "https://go.example.org/quiet" in csv_body and "go.example.org/busy" not in csv_body
 
 
 def test_stale_thresholds_are_configurable(app, client, monkeypatch):
@@ -340,7 +340,7 @@ def test_stale_thresholds_are_configurable(app, client, monkeypatch):
     assert b"Busy page" in page and b"Parks" in page and b"Quiet page" in page
 
 
-RETIRED = "https://www.cityofpensacola.com/retired-link"
+RETIRED = "https://www.example.org/retired-link"
 
 
 def _install_bitly_writes(monkeypatch, fake, fail_redirect=False, fail_archive=False):
@@ -376,8 +376,8 @@ def _install_bitly_writes(monkeypatch, fake, fail_redirect=False, fail_archive=F
 def _ids(app):
     from app.models import BitlyLink
     with app.app_context():
-        return (BitlyLink.query.filter_by(bitly_id="pcola.co/quiet").one().id,
-                BitlyLink.query.filter_by(bitly_id="pcola.co/busy").one().id)
+        return (BitlyLink.query.filter_by(bitly_id="go.example.org/quiet").one().id,
+                BitlyLink.query.filter_by(bitly_id="go.example.org/busy").one().id)
 
 
 def test_stale_link_is_retired_then_archived(app, client, monkeypatch):
@@ -409,7 +409,7 @@ def test_stale_link_is_retired_then_archived(app, client, monkeypatch):
     resp = client.post(f"/library/{quiet_id}/delete",
                        data={"confirm": "yes", "retired_url": custom})
     assert resp.status_code == 302 and resp.headers["Location"].endswith("/library/stale")
-    assert calls == [("redirect", "pcola.co/quiet", custom), ("archive", "pcola.co/quiet")]
+    assert calls == [("redirect", "go.example.org/quiet", custom), ("archive", "go.example.org/quiet")]
     with app.app_context():
         quiet = db_get(BitlyLink, quiet_id)
         assert not quiet.is_active and quiet.removed_by_id == uid and quiet.removed_at
@@ -426,7 +426,7 @@ def test_stale_link_is_retired_then_archived(app, client, monkeypatch):
         assert not db_get(BitlyLink, quiet_id).is_active
 
     # Unarchived in Bitly later → back in the Library, deletion note cleared
-    fake.links["G1"].append({"id": "pcola.co/quiet", "link": "https://pcola.co/quiet",
+    fake.links["G1"].append({"id": "go.example.org/quiet", "link": "https://go.example.org/quiet",
                              "long_url": custom, "title": "Quiet page",
                              "created_at": _bitly_ts(_now() - timedelta(days=300)),
                              "created_by": "cityweb", "archived": False, "tags": [],
@@ -525,15 +525,15 @@ def test_redirect_bitlink_checks_bitly_changed_destination(monkeypatch):
     sent = []
     monkeypatch.setattr(bitly.requests, "patch", lambda url, json, headers, timeout:
                         sent.append((url, json)) or Resp(200, {"long_url": RETIRED + "/"}))
-    bitly.redirect_bitlink("pcola.co/x", RETIRED)            # trailing slash is fine
-    assert sent == [(bitly.BASE + "/bitlinks/pcola.co/x", {"long_url": RETIRED})]
+    bitly.redirect_bitlink("go.example.org/x", RETIRED)            # trailing slash is fine
+    assert sent == [(bitly.BASE + "/bitlinks/go.example.org/x", {"long_url": RETIRED})]
 
     monkeypatch.setattr(bitly.requests, "patch", lambda *a, **k: Resp(200, {"long_url": "https://old"}))
     with pytest.raises(bitly.BitlyError, match="didn't change"):
-        bitly.redirect_bitlink("pcola.co/x", RETIRED)
+        bitly.redirect_bitlink("go.example.org/x", RETIRED)
     monkeypatch.setattr(bitly.requests, "patch", lambda *a, **k: Resp(402, {"message": "UPGRADE_REQUIRED"}))
     with pytest.raises(bitly.BitlyError, match="paid Bitly plan"):
-        bitly.redirect_bitlink("pcola.co/x", RETIRED)
+        bitly.redirect_bitlink("go.example.org/x", RETIRED)
 
 
 def db_get(model, pk):
@@ -607,7 +607,7 @@ def test_init_app_adds_library_tables_to_existing_db(tmp_path, monkeypatch):
                 "NOT NULL UNIQUE, link VARCHAR(255) NOT NULL, is_active BOOLEAN NOT NULL, "
                 "total_clicks INTEGER NOT NULL, first_seen_at DATETIME NOT NULL, "
                 "last_seen_at DATETIME NOT NULL)")
-    con.execute("INSERT INTO bitly_links VALUES (1, 'pcola.co/x', 'https://pcola.co/x', 1, 7, "
+    con.execute("INSERT INTO bitly_links VALUES (1, 'go.example.org/x', 'https://go.example.org/x', 1, 7, "
                 "'2026-01-01', '2026-01-01')")
     con.commit()
     con.close()

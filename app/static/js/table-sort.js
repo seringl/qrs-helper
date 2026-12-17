@@ -9,6 +9,10 @@
   "use strict";
   var EMPTY = { "": 1, "—": 1, "-": 1, "never": 1, "pending": 1 };
   var NUMBER = /^-?[\d,]*\.?\d+%?$/;
+  // Same icon as library/_macros.html sort_icon: both carets when unsorted,
+  // the up one for ascending, the down one for descending (CSS dims the rest)
+  var ICON = '<svg class="sort-icon" viewBox="0 0 8 12" width="8" height="12" aria-hidden="true" ' +
+    'focusable="false"><path class="sort-up" d="M4 0 8 5H0z"/><path class="sort-down" d="M4 12 0 7h8z"/></svg>';
 
   function cellValue(row, index) {
     var cell = row.cells[index];
@@ -40,31 +44,24 @@
     rest.forEach(function (r) { body.appendChild(r); });
     Array.prototype.forEach.call(table.tHead.rows[0].cells, function (h) {
       h.removeAttribute("aria-sort");
-      var arrow = h.querySelector(".sort-arrow");
-      if (arrow) arrow.textContent = "↕";
       var b = h.querySelector(".sort-link");
-      if (b) b.classList.remove("active");
+      if (b) b.classList.remove("sorted-asc", "sorted-desc");
     });
     th.setAttribute("aria-sort", asc ? "ascending" : "descending");
-    th.querySelector(".sort-arrow").textContent = asc ? "▲" : "▼";
-    th.querySelector(".sort-link").classList.add("active");
+    th.querySelector(".sort-link").classList.add(asc ? "sorted-asc" : "sorted-desc");
   }
 
   function init(table) {
     if (!table.tHead || !table.tHead.rows.length) return;
     Array.prototype.forEach.call(table.tHead.rows[0].cells, function (th, index) {
       var label = th.textContent.trim();
-      if (!label || th.hasAttribute("data-nosort") || th.querySelector("a, button")) return;
+      if (!label || th.hasAttribute("data-nosort") || th.querySelector("a, button, input")) return;
       var button = document.createElement("button");
       button.type = "button";
       button.className = "sort-link";
       button.title = "Sort by " + label.toLowerCase();
       while (th.firstChild) button.appendChild(th.firstChild);
-      var arrow = document.createElement("span");
-      arrow.className = "sort-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "↕";
-      button.appendChild(arrow);
+      button.insertAdjacentHTML("beforeend", ICON);
       th.appendChild(button);
       button.addEventListener("click", function () { sortTable(table, index, th); });
     });

@@ -260,7 +260,8 @@ def test_dashboard_help_and_scoped_stats(app, client):
     assert client.get("/").status_code == 200
     assert client.get("/help").status_code == 200
     assert client.get("/stats/?scope=me").status_code == 200
-    assert b"my data" in client.get("/stats/?scope=me").data
+    # The old ?scope=me link now opens the "Made by me" filter
+    assert b'id="show-mine" value="mine" checked' in client.get("/stats/?scope=me").data
 
 
 def test_manual_harvest_trigger(app, client):

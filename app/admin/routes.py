@@ -113,9 +113,11 @@ ALLOWED_LOGO_EXT = {".png", ".jpg", ".jpeg", ".svg"}
 
 @bp.route("/")
 @login_required
-@role_required("admin")
+@role_required("comms")
 def index():
-    return redirect(url_for("admin.users"))
+    if current_user.role_at_least("admin"):
+        return redirect(url_for("admin.users"))
+    return redirect(url_for("admin.logos"))
 
 
 # ── Users ────────────────────────────────────────────────────────────────
@@ -318,7 +320,7 @@ def reset_user_password(user_id):
 # ── Logos (§ logo library is admin-managed) ─────────────────────────────
 @bp.route("/logos", methods=["GET", "POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def logos():
     if request.method == "POST":
         file = request.files.get("file")
@@ -361,7 +363,7 @@ def _content_ok(file, ext):
 
 @bp.route("/logos/<int:logo_id>", methods=["POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def update_logo(logo_id):
     logo = db.session.get(Logo, logo_id) or abort(404)
     action = request.form.get("action")
@@ -377,7 +379,7 @@ def update_logo(logo_id):
 # ── Card templates ───────────────────────────────────────────────────────
 @bp.route("/templates", methods=["GET", "POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def templates():
     if request.method == "POST":
         tpl, errors = _template_from_form(CardTemplate(created_by=current_user.id))
@@ -399,7 +401,7 @@ def templates():
 
 @bp.route("/templates/<int:tpl_id>/edit", methods=["GET", "POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def edit_template(tpl_id):
     tpl = db.session.get(CardTemplate, tpl_id) or abort(404)
     if request.method == "POST":
@@ -463,7 +465,7 @@ def _template_from_form(tpl):
 
 @bp.route("/templates/<int:tpl_id>", methods=["POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def toggle_template(tpl_id):
     tpl = db.session.get(CardTemplate, tpl_id) or abort(404)
     tpl.is_active = not tpl.is_active
@@ -622,16 +624,56 @@ def trigger_library_sync():
 # ── All history ──────────────────────────────────────────────────────────
 @bp.route("/history")
 @login_required
-@role_required("admin")
+@role_required("reporter")
 def history():
-    rows = QRCode.query.order_by(QRCode.created_at.desc()).limit(500).all()
-    return render_template("admin/history.html", rows=rows)
+    # One All History page for everyone allowed to see it (it has Delete)
+    return redirect(url_for("history.all_history"))
+
+
+# ── Library settings: the Communications role can change these ──────────
+LIBRARY_SETTING_KEYS = ("stale_link_min_age_days", "stale_link_no_click_days", "retired_link_url")
+
+
+@bp.route("/library-settings", methods=["GET", "POST"])
+@login_required
+@role_required("comms")
+def library_settings():
+    if request.method == "POST":
+        changed = []
+        for key in ("stale_link_min_age_days", "stale_link_no_click_days"):
+            raw = (request.form.get(key) or "").strip()
+            if not raw.isdigit() or not 1 <= int(raw) <= 3650:
+                flash("Days must be a whole number from 1 to 3650. Nothing was changed.", "danger")
+                return redirect(url_for("admin.library_settings"))
+        retired = (request.form.get("retired_link_url") or "").strip()
+        if retired and not is_http_url(retired):
+            flash("The retired address must be a full https:// link. Nothing was changed.", "danger")
+            return redirect(url_for("admin.library_settings"))
+        for key in LIBRARY_SETTING_KEYS:
+            value = (request.form.get(key) or "").strip()
+            if key != "retired_link_url":
+                value = str(int(value))
+            if (get_setting(key) or "") != value:
+                set_setting(key, value)
+                changed.append(key)
+        if changed:
+            current_app.logger.info("Library settings changed by user %s: %s",
+                                    current_user.id, ", ".join(changed))
+            flash("Library settings saved.", "success")
+        else:
+            flash("Nothing changed.", "info")
+        return redirect(url_for("admin.library_settings"))
+    return render_template(
+        "admin/library_settings.html",
+        values={k: get_setting(k) or "" for k in LIBRARY_SETTING_KEYS},
+        descriptions=SETTING_DESCRIPTIONS,
+    )
 
 
 # ── QR design settings ───────────────────────────────────────────────────────
 @bp.route("/qr-design", methods=["GET", "POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def qr_design():
     if request.method == "POST":
         method = request.form.get("qr_method", "qrcode_monkey")
@@ -659,7 +701,7 @@ def qr_design():
 
 @bp.route("/qr-design/preview", methods=["POST"])
 @login_required
-@role_required("admin")
+@role_required("comms")
 def qr_design_preview():
     """Return a small PNG preview of the current form state (not yet saved)."""
     from ..services import qr_local, qr_monkey as qrm

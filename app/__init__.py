@@ -99,6 +99,25 @@ def create_app():
     def healthz():
         return {"status": "ok"}
 
+    @app.url_defaults
+    def _static_version(endpoint, values):
+        """Add ?v=<file time> to static URLs, so browsers fetch a changed
+        CSS or JS file after an update instead of a cached copy (nginx
+        tells browsers to keep static files for 7 days)."""
+        if endpoint != "static" or "v" in values:
+            return
+        filename = values.get("filename")
+        if not filename:
+            return
+        try:
+            values["v"] = int(os.path.getmtime(os.path.join(app.static_folder, filename)))
+        except OSError:
+            pass
+
+    @app.context_processor
+    def inject_roles():
+        return {"role_labels": models.ROLE_LABELS, "role_summaries": models.ROLE_SUMMARIES}
+
     @app.context_processor
     def inject_branding():
         """v2.5: editable site title/subtitle/logo on every page."""

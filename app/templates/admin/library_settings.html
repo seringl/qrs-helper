@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Library Settings{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Admin</h1>
+{% include "admin/_nav.html" %}
+<div class="card shadow-sm"><div class="card-body">
+  <h2 class="h5">Stale links and retired links</h2>
+  <p class="text-muted">These decide which links show on the <a href="{{ url_for('library.stale') }}">Stale links</a>
+  page, and the address a link points to when someone deletes it. Communications and admins can change them.</p>
+  <form method="post" class="row g-3" style="max-width: 46rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="col-md-6">
+      <label class="form-label" for="min-age">Minimum age (days)</label>
+      <input class="form-control" type="number" min="1" max="3650" id="min-age"
+             name="stale_link_min_age_days" value="{{ values.stale_link_min_age_days }}" required>
+      <div class="form-text">{{ descriptions.stale_link_min_age_days }}</div>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="no-click">No clicks for (days)</label>
+      <input class="form-control" type="number" min="1" max="3650" id="no-click"
+             name="stale_link_no_click_days" value="{{ values.stale_link_no_click_days }}" required>
+      <div class="form-text">{{ descriptions.stale_link_no_click_days }}</div>
+    </div>
+    <div class="col-12">
+      <label class="form-label" for="retired">Default retired address</label>
+      <input class="form-control" type="url" id="retired" name="retired_link_url"
+             value="{{ values.retired_link_url }}" placeholder="https://">
+      <div class="form-text">{{ descriptions.retired_link_url }}</div>
+    </div>
+    <div class="col-12"><button class="btn btn-primary">Save</button></div>
+  </form>
+</div></div>
+{% endblock %}

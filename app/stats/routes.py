@@ -1,6 +1,8 @@
 """Stats blueprint: dashboard, drill-down, CSV export — §11, Appendix B.
 
-Users see their own data; reporters and admins see everything (§7.5).
+The dashboard covers every Library link (all Bitly links), filtered to all,
+mine or my favorites. Per-item drill-down and the CSV export keep the old
+rule: users see their own items; reporters and up see everything (§7.5).
 """
 import csv
 import io
@@ -8,20 +10,13 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, Response, abort, render_template, request
 from flask_login import current_user, login_required
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from .. import db
-from ..models import LinkClick, QRCode, User
+from ..models import BitlyLink, BitlyLinkDaily, Favorite, LinkClick, QRCode, User
 from ..utils import role_required
 
 bp = Blueprint("stats", __name__)
-
-
-def _scope_filter(query, own_only=False):
-    """Restrict to own records unless reporter+ (or forced via ?scope=me)."""
-    if current_user.role_at_least("reporter") and not own_only:
-        return query
-    return query.filter(QRCode.user_id == current_user.id)
 
 
 def _click_query(qr_id=None, own_only=False):
@@ -65,26 +60,100 @@ def _dashboard_data(qr_id=None, own_only=False):
     }
 
 
+SHOWS = ("all", "mine", "favorites")
+
+
+def _scoped_links(show):
+    """Library links (every Bitly link the token can see) for the filter:
+    all, the ones I made in QRS Helper, or my favorites."""
+    query = BitlyLink.query.filter(BitlyLink.is_active.is_(True))
+    if show == "mine":
+        mine = (db.session.query(QRCode.bitly_id)
+                .filter(QRCode.user_id == current_user.id, QRCode.bitly_id.isnot(None)))
+        query = query.filter(BitlyLink.bitly_id.in_(mine))
+    elif show == "favorites":
+        query = query.join(Favorite, Favorite.bitly_link_id == BitlyLink.id).filter(
+            Favorite.user_id == current_user.id)
+    return query
+
+
+def _library_dashboard(show, q):
+    links = _scoped_links(show)
+    if q:
+        like = f"%{q}%"
+        links = links.filter(or_(BitlyLink.title.ilike(like), BitlyLink.long_url.ilike(like),
+                                 BitlyLink.link.ilike(like), BitlyLink.bitly_id.ilike(like),
+                                 BitlyLink.custom_links_json.ilike(like)))
+    ids = links.with_entities(BitlyLink.id)
+    count, lifetime = (links.with_entities(func.count(BitlyLink.id),
+                                           func.coalesce(func.sum(BitlyLink.total_clicks), 0))
+                       .order_by(None).one())
+
+    today = datetime.now(timezone.utc).date()
+    first = today - timedelta(days=29)
+    per_day = dict(
+        db.session.query(BitlyLinkDaily.day, func.sum(BitlyLinkDaily.clicks))
+        .filter(BitlyLinkDaily.bitly_link_id.in_(ids), BitlyLinkDaily.day >= first)
+        .group_by(BitlyLinkDaily.day)
+        .all()
+    )
+    labels, values = [], []
+    for i in range(30):
+        d = first + timedelta(days=i)
+        labels.append(d.isoformat())
+        values.append(int(per_day.get(d, 0) or 0))
+
+    # Device, country and referrer details exist only for links made in
+    # QRS Helper (the analytics harvest); Bitly's free API has no breakdown
+    # for the rest.
+    bitly_ids = links.with_entities(BitlyLink.bitly_id)
+    clicks = (db.session.query(LinkClick).join(QRCode)
+              .filter(QRCode.bitly_id.in_(bitly_ids)))
+
+    def grouped(col):
+        return (clicks.with_entities(col, func.count(LinkClick.id)).group_by(col)
+                .order_by(func.count(LinkClick.id).desc()).limit(10).all())
+
+    return links, {
+        "count": count,
+        "lifetime": int(lifetime or 0),
+        "last_30": sum(values),
+        "trend_labels": labels,
+        "trend_values": values,
+        "devices": [[r[0] or "unknown", r[1]] for r in grouped(LinkClick.device_type)],
+        "countries": [[r[0] or "unknown", r[1]] for r in grouped(LinkClick.country)],
+        "referrers": [[r[0] or "direct", r[1]] for r in grouped(LinkClick.referrer)],
+    }
+
+
 @bp.route("/")
 @login_required
 @role_required("user")
 def index():
-    # v2.5: ?scope=me lets reporters/admins view just their own data
-    own_only = request.args.get("scope") == "me"
-    links = (
-        _scope_filter(db.session.query(QRCode), own_only)
-        .filter(QRCode.bitly_id.isnot(None))
-        .order_by(QRCode.created_at.desc())
-        .all()
+    from ..library.routes import (
+        LIBRARY_SORTS, PAGE_SIZE, _app_owners, _favorite_ids, _last_sync, _order_by,
+        _sort_args,
     )
-    total_clicks = _click_query(own_only=own_only).count()
+
+    show = request.args.get("show") or ("mine" if request.args.get("scope") == "me" else "all")
+    if show not in SHOWS:
+        show = "all"
+    q = (request.args.get("q") or "").strip()
+    sort, direction = _sort_args(LIBRARY_SORTS, "clicks")
+    links, data = _library_dashboard(show, q)
+    page = links.order_by(*_order_by(sort, direction)).paginate(
+        per_page=PAGE_SIZE, error_out=False)
     return render_template(
         "stats/index.html",
-        data=_dashboard_data(own_only=own_only),
-        links=links,
-        total_clicks=total_clicks,
-        scope_all=current_user.role_at_least("reporter") and not own_only,
-        scope_me=own_only,
+        data=data,
+        page=page,
+        show=show,
+        q=q,
+        sort=sort,
+        direction=direction,
+        favorite_ids=_favorite_ids(),
+        app_owners=_app_owners([l.bitly_id for l in page.items]),
+        last_sync=_last_sync(),
     )
 
 

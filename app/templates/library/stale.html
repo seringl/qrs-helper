@@ -13,7 +13,7 @@
   A link is stale when it is at least <strong>{{ min_age }} days</strong> old and has had
   <strong>no clicks in the last {{ no_click }} days</strong>.
   Open a link to delete it.
-  {% if current_user.role_at_least('admin') %}Change these in <a href="{{ url_for('admin.settings') }}">App Settings</a>.{% else %}An admin can change these limits.{% endif %}
+  {% if current_user.role_at_least('comms') %}Change these in <a href="{{ url_for('admin.library_settings') }}">Library Settings</a>.{% else %}Communications or an admin can change these limits.{% endif %}
   {% if unchecked %}<br>{{ unchecked }} link{{ '' if unchecked == 1 else 's' }} haven't had stats checked yet and aren't counted.{% endif %}
 </p>
 

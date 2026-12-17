@@ -170,11 +170,26 @@
 .btn-check + .btn { white-space: normal; }
 .stat-card .display-6 { font-weight: 700; }
 
-/* Sortable column headers (library/_macros.html sort_th, js/table-sort.js) */
-.sort-link {
-  background: none; border: 0; padding: 0; font: inherit; font-weight: 600;
+/* Sortable column headers (library/_macros.html sort_th, js/table-sort.js).
+   They look like plain headers: same color, no underline. The icon shows
+   both carets faintly when unsorted and one solid caret for the sort order. */
+.table thead a.sort-link, .table thead button.sort-link, .sort-link {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  background: none; border: 0; padding: 0; margin: 0; box-shadow: none;
+  font: inherit; font-weight: 600; line-height: inherit;
   color: inherit; text-decoration: none; cursor: pointer; white-space: nowrap;
+  -webkit-appearance: none; appearance: none;
 }
-.sort-link:hover, .sort-link:focus-visible { text-decoration: underline; color: inherit; }
-.sort-link .sort-arrow { margin-left: 0.3rem; font-size: 0.75em; opacity: 0.35; }
-.sort-link.active .sort-arrow { opacity: 1; }
+.table thead a.sort-link:hover, .table thead a.sort-link:focus,
+.table thead button.sort-link:hover, .table thead button.sort-link:focus {
+  color: inherit; text-decoration: none; background: none;
+}
+.sort-link:focus-visible { outline: 2px solid rgba(30, 57, 94, 0.5); outline-offset: 2px; border-radius: 2px; }
+.sort-icon { flex: none; fill: currentColor; }
+.sort-icon path { opacity: 0.3; transition: opacity 0.15s; }
+.sort-link:hover .sort-icon path { opacity: 0.55; }
+.sort-link.sorted-asc .sort-icon .sort-up,
+.sort-link.sorted-desc .sort-icon .sort-down { opacity: 1; }
+.sort-link.sorted-asc .sort-icon .sort-down,
+.sort-link.sorted-desc .sort-icon .sort-up { opacity: 0.12; }
+.text-end .sort-link { justify-content: flex-end; }

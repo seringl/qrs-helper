@@ -118,7 +118,7 @@ def test_library_headers_link_and_flip(app, client):
     _login(client, "owner")
     html = client.get("/library/?q=e&sort=title&page=1").get_data(as_text=True)
     # The current column flips direction and keeps the search; page resets
-    assert re.search(r'aria-sort="ascending">\s*<a class="sort-link active" href="[^"]*dir=desc', html)
+    assert re.search(r'aria-sort="ascending">\s*<a class="sort-link sorted-asc" href="[^"]*dir=desc', html)
     title_href = re.search(r'href="([^"]*sort=title[^"]*)"', html).group(1)
     assert "q=e" in title_href and "page=" not in title_href
     # Another column starts in its own direction (no dir in the link)
@@ -153,7 +153,7 @@ def test_stale_sorts_by_days_quiet_and_other_columns(app, client):
 def test_in_page_sorting_is_on_the_right_tables(app, client):
     _user(app, "boss", role="admin")
     _login(client, "boss")
-    for url in ("/admin/users", "/admin/history", "/history/", "/library/mine"):
+    for url in ("/admin/users", "/history/all", "/history/", "/library/mine"):
         assert b"data-sortable" in client.get(url).data, url
     assert b"js/table-sort.js" in client.get("/admin/users").data
     assert client.get("/static/js/table-sort.js").status_code == 200

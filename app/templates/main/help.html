@@ -97,22 +97,30 @@
     <div class="card shadow-sm mb-4"><div class="card-body">
       <h2 class="h5">Where to find your numbers</h2>
       <p>Everything click-related lives under the <strong>Review</strong> menu.
-      <strong>Review → Stats</strong> is the analytics dashboard; <strong>Review → My
+      <strong>Review → Stats</strong> is the Analytics dashboard; <strong>Review → My
       History</strong> lists your items with a click count you can click into for a
-      drill-down. Reporters and admins also get <strong>All History</strong> and
+      drill-down. Reporters and up also get <strong>All History</strong> and
       <strong>Export CSV</strong>.</p>
+      <p class="mb-0">To delete items, tick them in My History (or All History, for
+      Communications and admins) and choose <strong>Delete selected</strong>, or use
+      <strong>Delete</strong> on one item. Deleting removes the item, its downloads and its
+      saved click details. Tick <strong>Also retire the short link</strong> to point each
+      short link at a retired address and archive it in Bitly as well; otherwise the short
+      link keeps working and stays in the Library.</p>
     </div></div>
 
     <div class="card shadow-sm mb-4"><div class="card-body">
       <h2 class="h5">What the dashboard shows</h2>
-      <p>For the links you select, the Stats page presents:</p>
+      <p>Analytics covers every link in the Library (all Bitly links, wherever they were
+      made). Pick <strong>All links</strong>, <strong>Made by me</strong> or <strong>My
+      favorites</strong>, or search, and the page shows:</p>
       <ul>
-        <li><strong>Click trend</strong> over time, so you can see when scans happened.</li>
-        <li><strong>Devices</strong> — desktop vs. mobile vs. tablet breakdown.</li>
-        <li><strong>Countries</strong> and <strong>cities</strong> where clicks came from.</li>
-        <li><strong>Referrers</strong> — where the traffic originated.</li>
-        <li>A <strong>"My data" toggle</strong> to scope everything to just your own items.</li>
-        <li><strong>CSV export</strong> (reporter/admin) for use in a spreadsheet.</li>
+        <li>The number of links, their <strong>lifetime clicks</strong>, and clicks in the last 30 days.</li>
+        <li>A <strong>click trend</strong> for the last 30 days.</li>
+        <li><strong>Devices</strong>, <strong>countries</strong> and <strong>referrers</strong>
+        for links made in QRS Helper (Bitly gives these details only for links harvested here).</li>
+        <li>The links themselves, sortable by any column, each opening its Library page.</li>
+        <li><strong>CSV export</strong> of history items (reporter and up for everyone's).</li>
       </ul>
     </div></div>
 
@@ -229,12 +237,11 @@
       change it on first login. From the same screen you set the role, toggle the
       <strong>custom back-half</strong> permission, set a per-user session expiry,
       deactivate accounts, and reset passwords. (You can't demote your own admin account.)</p>
-      <p class="mb-1">Each account has exactly one role, from least to most access:</p>
+      <p class="mb-1">Each account has exactly one role. Each role can do everything the one above it can:</p>
       <ul class="mb-0">
-        <li><strong>No access</strong> — where self-registered users land until you promote them.</li>
-        <li><strong>User</strong> — can create short links, QR codes, and cards, and see their own history and stats.</li>
-        <li><strong>Reporter</strong> — everything a user can do, plus All History and CSV export.</li>
-        <li><strong>Admin</strong> — full access, including everything in this Admin menu.</li>
+        {% for key, label in role_labels.items() %}
+        <li><strong>{{ label }}</strong> — {{ role_summaries[key] }}</li>
+        {% endfor %}
       </ul>
     </div></div>
 

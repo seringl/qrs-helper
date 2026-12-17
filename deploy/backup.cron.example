@@ -1,0 +1,13 @@
+# QRS Helper — database backups from the host's crontab.
+#
+# Use this only if you turned "Scheduled backups" OFF in Admin → Backups;
+# otherwise the app already backs itself up and you'd get two copies a night.
+#
+# Install: edit the path below to where docker-compose.yml lives, then
+#   crontab -e      (as a user who can run docker)
+# and paste the line. `flask backup-db` makes a checked, compressed copy in
+# instance/backups/ and then deletes old copies by the retention settings
+# on the Backups page.
+#
+# m h dom mon dow  command
+0 2 * * *  cd /opt/qrs-helper && docker compose exec -T app flask backup-db >> instance/backups/cron.log 2>&1

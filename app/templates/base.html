@@ -69,6 +69,7 @@
             <li><a class="dropdown-item" href="{{ url_for('admin.library_settings') }}">Library Settings</a></li>
             {% if current_user.role_at_least('admin') %}
             <li><a class="dropdown-item" href="{{ url_for('admin.settings') }}">App Settings</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('admin.backups') }}">Backups</a></li>
             {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('history.all_history') }}">All History</a></li>
           </ul>

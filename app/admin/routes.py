@@ -534,7 +534,8 @@ def settings():
                 set_setting(key, value)
         flash("Settings saved.", "success")
         return redirect(url_for("admin.settings"))
-    values = {k: get_setting(k) for k in SETTING_DEFAULTS}
+    # Backup settings live on the Backups tab, where they're validated.
+    values = {k: get_setting(k) for k in SETTING_DEFAULTS if not k.startswith("backup_")}
     return render_template(
         "admin/settings.html", values=values, descriptions=SETTING_DESCRIPTIONS,
         entra_on=entra.is_enabled(), entra_missing=entra.config_problem(),
@@ -619,6 +620,95 @@ def trigger_library_sync():
             "success",
         )
     return redirect(url_for("admin.settings"))
+
+
+# ── Database backups ─────────────────────────────────────────────────────
+BACKUP_SETTING_KEYS = (
+    "backup_enabled", "backup_schedule", "backup_timezone",
+    "backup_keep_daily", "backup_keep_weekly", "backup_keep_monthly",
+)
+
+
+@bp.route("/backups")
+@login_required
+@role_required("admin")
+def backups():
+    from ..services import backup as backup_svc
+
+    app = current_app._get_current_object()
+    return render_template(
+        "admin/backups.html",
+        backups=backup_svc.list_backups(app),
+        folder=backup_svc.backup_dir(app),
+        supported=backup_svc.sqlite_path(app) is not None,
+        last_result=get_setting("backup_last_result"),
+        values={k: get_setting(k) for k in BACKUP_SETTING_KEYS},
+        descriptions=SETTING_DESCRIPTIONS,
+        human_size=backup_svc.human_size,
+    )
+
+
+@bp.route("/backups/settings", methods=["POST"])
+@login_required
+@role_required("admin")
+def backup_settings():
+    from ..services.backup import validate_schedule
+
+    form = {k: request.form.get(k, "").strip() for k in BACKUP_SETTING_KEYS}
+    errors = []
+    if form["backup_enabled"] not in ("true", "false"):
+        errors.append("Scheduled backups must be on or off.")
+    error = validate_schedule(form["backup_schedule"], form["backup_timezone"])
+    if error:
+        errors.append(error)
+    for key in ("backup_keep_daily", "backup_keep_weekly", "backup_keep_monthly"):
+        if not form[key].isdigit() or int(form[key]) > 3650:
+            errors.append(f"{key.replace('_', ' ').capitalize()} must be a whole number from 0 to 3650.")
+    if errors:
+        for e in errors:
+            flash(e + " Backup settings weren't changed.", "danger")
+        return redirect(url_for("admin.backups"))
+    for key, value in form.items():
+        set_setting(key, value)
+    flash("Backup settings saved. A schedule change takes effect within 5 minutes.", "success")
+    return redirect(url_for("admin.backups"))
+
+
+@bp.route("/backups/run", methods=["POST"])
+@login_required
+@role_required("admin")
+def run_backup():
+    from ..services.backup import BackupError, create_backup, human_size, record_result, rotate_backups
+
+    app = current_app._get_current_object()
+    try:
+        made = create_backup(app, kind="manual")
+    except BackupError as exc:
+        record_result(app, f"FAILED {exc}")
+        flash(f"Backup failed: {exc}", "danger")
+        return redirect(url_for("admin.backups"))
+    deleted = rotate_backups(app)
+    record_result(app, f"OK {made.name} ({human_size(made.size)}); removed {len(deleted)} old backup(s).")
+    msg = f"Backup written: {made.name} ({human_size(made.size)})."
+    if deleted:
+        msg += f" Removed {len(deleted)} old backup(s) under the retention settings."
+    flash(msg, "success")
+    return redirect(url_for("admin.backups"))
+
+
+@bp.route("/backups/<name>/download")
+@login_required
+@role_required("admin")
+def download_backup(name):
+    from flask import send_file
+
+    from ..services.backup import get_backup
+
+    found = get_backup(current_app._get_current_object(), name)
+    if found is None:
+        abort(404)
+    return send_file(found.path, mimetype="application/gzip",
+                     as_attachment=True, download_name=found.name)
 
 
 # ── All history ──────────────────────────────────────────────────────────

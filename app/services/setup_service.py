@@ -151,6 +151,14 @@ def initialize(app):
         db.create_all()
         _ensure_columns()
 
+        # Who made each short link, kept apart from history items so that
+        # deleting a history item never loses the name (link_creators).
+        from .link_creators import backfill
+
+        added = backfill()
+        if added:
+            print(f"Recorded the creator of {added} existing short link(s).")
+
         # Initial admin account (§7.1)
         admin_username = os.environ.get("ADMIN_USERNAME", "qrsadmin")
         if User.query.filter_by(role="admin").count() == 0:

@@ -50,16 +50,17 @@
     <table class="table table-hover align-middle mb-0" data-sortable>
       <thead><tr><th></th><th>Link</th><th>Created</th><th class="text-end">Lifetime clicks</th><th>Last click</th></tr></thead>
       <tbody>
-      {% for qr, l in created %}
+      {% for row in created %}{% set l = row.link %}
         <tr>
           <td>{% if l %}{{ star(l, favorite_ids, request.path) }}{% endif %}</td>
-          <td data-sort="{{ qr.title }}">
-            {% if l %}<a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ qr.title }}</a>
-            {% else %}<a href="{{ url_for('create.result', qr_id=qr.id) }}" class="fw-semibold">{{ qr.title }}</a>{% endif %}
+          <td data-sort="{{ row.title }}">
+            {% if l %}<a href="{{ url_for('library.detail', link_id=l.id) }}" class="fw-semibold">{{ row.title }}</a>
+            {% elif row.qr %}<a href="{{ url_for('create.result', qr_id=row.qr.id) }}" class="fw-semibold">{{ row.title }}</a>
+            {% else %}<span class="fw-semibold">{{ row.title }}</span>{% endif %}
             {% if l and not l.is_active %}<span class="badge text-bg-secondary">archived</span>{% endif %}
-            <div class="small">{{ qr.short_url }}</div>
+            <div class="small">{{ row.short_url }}</div>
           </td>
-          <td class="text-nowrap">{{ qr.created_at.strftime('%Y-%m-%d') }}</td>
+          <td class="text-nowrap">{{ row.created_at.strftime('%Y-%m-%d') if row.created_at else '—' }}</td>
           <td class="text-end">{% if l and l.stats_refreshed_at %}{{ "{:,}".format(l.total_clicks) }}{% else %}<span class="text-muted small">pending</span>{% endif %}</td>
           <td>{{ l.last_clicked_at.strftime('%Y-%m-%d') if l and l.last_clicked_at else ('never' if l and l.stats_refreshed_at else '—') }}</td>
         </tr>

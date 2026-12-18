@@ -109,8 +109,9 @@
     <dd class="col-sm-9">{{ link.bitly_created_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if link.bitly_created_at else '—' }}</dd>
     <dt class="col-sm-3">Created by</dt>
     <dd class="col-sm-9">
-      {% if owner_qr %}{{ owner_qr.user.label }} in QRS Helper
-        {% if can_open_record %}(<a href="{{ url_for('create.result', qr_id=owner_qr.id) }}">open record</a>){% endif %}
+      {% if owner %}{{ owner.label }} in QRS Helper
+        {% if owner_qr and can_open_record %}(<a href="{{ url_for('create.result', qr_id=owner_qr.id) }}">open record</a>)
+        {% elif not owner_qr %}<span class="text-muted">(history item deleted)</span>{% endif %}
         {% if link.created_by %}· Bitly account {{ link.created_by }}{% endif %}
       {% else %}{{ link.created_by or '—' }} (made directly in Bitly){% endif %}
     </dd>

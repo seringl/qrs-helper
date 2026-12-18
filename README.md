@@ -163,6 +163,24 @@ docker compose up --build -d
 New database tables are created automatically at start-up (`flask init-app`
 runs on every start and only adds what is missing; existing data is kept).
 
+### Who made each link
+
+QRS Helper records who made each short link in its own table
+(`link_creators`), apart from the history item, so deleting a history item
+never loses the name. At start-up it fills that table from the history items
+that still exist. To bring back names whose history items were deleted
+before this table existed, point it at an older copy of the database, for
+example a backup from before the deletions:
+
+```bash
+docker compose exec -T app flask import-link-creators instance/backups/<older-backup>.sqlite3.gz
+```
+
+It takes a plain SQLite file or a gzipped backup from the Backups page, only
+adds missing names and matches users by username. Bitly's own
+"created by" is the API token's account, so it is the same for every link
+made in QRS Helper.
+
 ## External services
 
 - **Bitly** (required) — short links + click analytics. You supply your own token.

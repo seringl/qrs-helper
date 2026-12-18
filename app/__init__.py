@@ -209,6 +209,18 @@ def create_app():
         for name in deleted:
             click.echo(f"Removed old backup: {name}")
 
+    @app.cli.command("import-link-creators")
+    @click.argument("old_db", type=click.Path(exists=True, dir_okay=False))
+    def import_link_creators_command(old_db):
+        """Bring back who made each short link from an older copy of the
+        database (for example a backup from before history items were
+        deleted). Only adds names that are missing; never changes existing
+        ones. Users are matched by username."""
+        from .services.link_creators import import_from_db
+
+        added, skipped = import_from_db(old_db)
+        click.echo(f"Added the creator for {added} link(s); {skipped} already had one.")
+
     @app.cli.command("rotate-backups")
     def rotate_backups_command():
         """Delete old backups by the Backups retention settings."""

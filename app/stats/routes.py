@@ -14,6 +14,7 @@ from sqlalchemy import func, or_
 
 from .. import db
 from ..models import BitlyLink, BitlyLinkDaily, Favorite, LinkClick, QRCode, User
+from ..services import link_creators
 from ..utils import role_required
 
 bp = Blueprint("stats", __name__)
@@ -68,9 +69,7 @@ def _scoped_links(show):
     all, the ones I made in QRS Helper, or my favorites."""
     query = BitlyLink.query.filter(BitlyLink.is_active.is_(True))
     if show == "mine":
-        mine = (db.session.query(QRCode.bitly_id)
-                .filter(QRCode.user_id == current_user.id, QRCode.bitly_id.isnot(None)))
-        query = query.filter(BitlyLink.bitly_id.in_(mine))
+        query = query.filter(BitlyLink.bitly_id.in_(link_creators.made_by(current_user.id)))
     elif show == "favorites":
         query = query.join(Favorite, Favorite.bitly_link_id == BitlyLink.id).filter(
             Favorite.user_id == current_user.id)

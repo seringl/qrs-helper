@@ -12,7 +12,7 @@ from flask_login import current_user, login_required
 
 from .. import db
 from ..models import BitlyDomain, CardTemplate, Logo, QRCode, get_setting, get_setting_bool
-from ..services import bitly, card_composer, packaging, qr_local, qr_monkey
+from ..services import bitly, card_composer, link_creators, packaging, qr_local, qr_monkey
 from ..utils import role_required
 
 
@@ -172,6 +172,12 @@ def create():
         logo_id=logo.id if logo else None,
     )
     db.session.add(record)
+    if bitly_id:
+        # Who made the link is kept for good, even if this history item is
+        # deleted later.
+        db.session.flush()
+        link_creators.record(bitly_id, current_user, qr_code_id=record.id,
+                             created_at=record.created_at)
     db.session.commit()
 
     if mode == "shortlink_only":

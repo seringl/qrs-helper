@@ -261,6 +261,44 @@ class BitlyLink(db.Model):
         )
 
 
+class LinkCreator(db.Model):
+    """Who made each short link that was created in QRS Helper.
+
+    Kept apart from the history record (qr_codes) on purpose: deleting a
+    history item removes its files and clicks, but the Library should still
+    say who made the link. Nothing in the app deletes these rows. The name
+    is copied in as well, so it survives even if the user is later removed.
+    """
+
+    __tablename__ = "link_creators"
+
+    id = db.Column(db.Integer, primary_key=True)
+    bitly_id = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    creator_name = db.Column(db.String(120))      # display name when recorded
+    creator_username = db.Column(db.String(120))  # username when recorded
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    qr_code_id = db.Column(db.Integer)  # the history item it came from (may be deleted)
+    # app = recorded when the link was made; backfill = copied from history
+    # at startup; import = copied from an older database copy
+    source = db.Column(db.String(20), nullable=False, default="app")
+
+    user = db.relationship("User")
+
+    @property
+    def label(self):
+        """The user's current name if they still exist, else the saved one."""
+        if self.user is not None:
+            return self.user.label
+        return self.creator_name or self.creator_username or "a former user"
+
+    @property
+    def username(self):
+        if self.user is not None:
+            return self.user.username
+        return self.creator_username or ""
+
+
 class BitlyLinkDaily(db.Model):
     """Per-day click counts for a Library link (days with clicks only)."""
 

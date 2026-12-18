@@ -24,10 +24,10 @@ from sqlalchemy import func, or_
 
 from .. import db
 from ..models import (
-    BitlyLink, BitlyLinkDaily, Favorite, QRCode, User, get_setting,
+    BitlyLink, BitlyLinkDaily, Favorite, LinkCreator, QRCode, User, get_setting,
     get_setting_int,
 )
-from ..services import bitly, retire
+from ..services import bitly, link_creators, retire
 from ..utils import is_http_url, role_required
 
 bp = Blueprint("library", __name__)
@@ -42,7 +42,18 @@ PAGE_SIZE = 50
 def _owner_name():
     """Who made the link, as the Library shows it: the QRS Helper user for
     links made here, otherwise Bitly's creator."""
-    owner = (
+    kept = (
+        db.session.query(func.coalesce(User.display_name, User.username,
+                                       LinkCreator.creator_name,
+                                       LinkCreator.creator_username))
+        .select_from(LinkCreator)
+        .outerjoin(User, LinkCreator.user_id == User.id)
+        .filter(LinkCreator.bitly_id == BitlyLink.bitly_id)
+        .limit(1)
+        .correlate(BitlyLink)
+        .scalar_subquery()
+    )
+    from_history = (
         db.session.query(func.coalesce(User.display_name, User.username))
         .join(QRCode, QRCode.user_id == User.id)
         .filter(QRCode.bitly_id == BitlyLink.bitly_id)
@@ -50,7 +61,7 @@ def _owner_name():
         .correlate(BitlyLink)
         .scalar_subquery()
     )
-    return func.lower(func.coalesce(owner, BitlyLink.created_by))
+    return func.lower(func.coalesce(kept, from_history, BitlyLink.created_by))
 
 
 def _columns():
@@ -147,6 +158,7 @@ def index():
                 BitlyLink.custom_links_json.ilike(like),
                 BitlyLink.tags_json.ilike(like),
                 BitlyLink.created_by.ilike(like),
+                BitlyLink.bitly_id.in_(link_creators.name_matches(like)),
             )
         )
     if domain:
@@ -188,16 +200,10 @@ def _domains():
 
 
 def _app_owners(bitly_ids):
-    """{bitly_id: User} for links that were created in QRS Helper."""
-    if not bitly_ids:
-        return {}
-    rows = (
-        db.session.query(QRCode.bitly_id, User)
-        .join(User, QRCode.user_id == User.id)
-        .filter(QRCode.bitly_id.in_(bitly_ids))
-        .all()
-    )
-    return {bid: user for bid, user in rows}
+    """{bitly_id: owner} for links that were created in QRS Helper. Each
+    owner has .label and .username. Comes from link_creators, so the name
+    stays after the link's history item is deleted."""
+    return link_creators.owners(bitly_ids)
 
 
 @bp.route("/<int:link_id>")
@@ -248,6 +254,7 @@ def detail(link_id):
         day += timedelta(days=1)
 
     owner_qr = link.qr_code
+    owner = _app_owners([link.bitly_id]).get(link.bitly_id)
     return render_template(
         "library/detail.html",
         link=link,
@@ -262,6 +269,7 @@ def detail(link_id):
             "daily_labels": daily_labels,
             "daily_values": daily_values,
         },
+        owner=owner,
         owner_qr=owner_qr,
         can_open_record=bool(
             owner_qr and (owner_qr.user_id == current_user.id
@@ -334,17 +342,55 @@ def favorite(link_id):
     return redirect(_safe_next(url_for("library.detail", link_id=link.id)))
 
 
+class _MadeRow:
+    """One row of "Links I created": the history item if it still exists,
+    otherwise what the Library and link_creators know."""
+
+    def __init__(self, bitly_id, created_at, qr, link):
+        self.bitly_id = bitly_id
+        self.created_at = created_at
+        self.qr = qr
+        self.link = link
+        if qr is not None:
+            self.title, self.short_url = qr.title, qr.short_url
+        elif link is not None:
+            self.title, self.short_url = (link.title or link.display_link), link.display_link
+        else:
+            self.title, self.short_url = bitly_id, f"https://{bitly_id}"
+
+
+def _links_i_made():
+    """Short links the current user made in QRS Helper, newest first,
+    including ones whose history items were deleted."""
+    made = {
+        lc.bitly_id: lc.created_at
+        for lc in LinkCreator.query.filter_by(user_id=current_user.id).all()
+    }
+    items = (
+        QRCode.query.filter(QRCode.bitly_id.isnot(None))
+        .filter(or_(QRCode.user_id == current_user.id,
+                    QRCode.bitly_id.in_(list(made) or [""])))
+        .order_by(QRCode.id)
+        .all()
+    )
+    first_item = {}
+    for qr in items:
+        first_item.setdefault(qr.bitly_id, qr)
+        if qr.user_id == current_user.id and qr.bitly_id not in made:
+            made[qr.bitly_id] = qr.created_at
+    links = {
+        l.bitly_id: l
+        for l in BitlyLink.query.filter(BitlyLink.bitly_id.in_(list(made) or [""])).all()
+    }
+    rows = [_MadeRow(b, when, first_item.get(b), links.get(b)) for b, when in made.items()]
+    return sorted(rows, key=lambda r: r.created_at or datetime.min, reverse=True)
+
+
 @bp.route("/mine")
 @login_required
 @role_required("user")
 def mine():
-    created = (
-        db.session.query(QRCode, BitlyLink)
-        .outerjoin(BitlyLink, BitlyLink.bitly_id == QRCode.bitly_id)
-        .filter(QRCode.user_id == current_user.id, QRCode.bitly_id.isnot(None))
-        .order_by(QRCode.created_at.desc())
-        .all()
-    )
+    created = _links_i_made()
     favorites = (
         db.session.query(BitlyLink)
         .join(Favorite, Favorite.bitly_link_id == BitlyLink.id)

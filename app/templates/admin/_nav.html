@@ -3,7 +3,8 @@
   ('admin.users', 'Users', 'admin'), ('admin.logos', 'Logos', 'comms'),
   ('admin.templates', 'Card Templates', 'comms'), ('admin.domains', 'Bitly Domains', 'admin'),
   ('admin.qr_design', 'QR Design', 'comms'), ('admin.library_settings', 'Library Settings', 'comms'),
-  ('admin.settings', 'App Settings', 'admin'), ('history.all_history', 'All History', 'reporter')] %}
+  ('admin.settings', 'App Settings', 'admin'), ('admin.backups', 'Backups', 'admin'),
+  ('history.all_history', 'All History', 'reporter')] %}
 <ul class="nav nav-tabs mb-4">
   {% for endpoint, label, needs in tabs if current_user.role_at_least(needs) %}
   <li class="nav-item">
